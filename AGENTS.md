@@ -1,8 +1,8 @@
 # YandexMusicDownloader — правила для AI-агента
 
 Единый IDE-нейтральный источник always-on правил. Читается любым агентом (Cursor, Devin Desktop, JetBrains AI, OpenCode и др.).
-Дополнительные правила: `.cursor/rules/*.mdc`. OpenSpec-скиллы: `.cursor/skills/`, `.devin/skills/`, `.opencode/skills/`, `.dsh/skills/`; команды: `.cursor/commands/opsx-*.md`, `.devin/workflows/opsx-*.md`, `.opencode/commands/opsx-*.md`.
-В DeepSeek Harness файловых слэш-команд нет: команда — это навык. `/opsx-*` там работают как навыки-алиасы, ведущие к `openspec-*` (см. `.dsh/README.md`).
+Дополнительные правила: `.cursor/rules/*.mdc`. OpenSpec-скиллы лежат в `.agents/skills/` (OpenSpec 2.x — один набор на все инструменты); слэш-команд `/opsx-*` больше нет, скилл вызывается по имени: `/openspec-propose`, `/openspec-apply-change`, `/openspec-archive-change`.
+В DeepSeek Harness навыки приходят из профиля (плагин `dsh-skillpack`): вызываются как `/openspec-*`, локальных копий в проекте нет. `.dsh/skills/` остаётся только для навыков, специфичных для этого репозитория.
 
 ## Контекст проекта
 
@@ -38,7 +38,7 @@
 ## Перед изменениями
 
 1. **Сверяйся со спеками:** `openspec/specs/track-download/spec.md`, `openspec/specs/audio-tagging/spec.md`.
-2. **Новые фичи — через OpenSpec change** (`/opsx-propose` → review → `/opsx-apply` → `/opsx-archive`).
+2. **Новые фичи — через OpenSpec change** (`/openspec-propose` → review → `/openspec-apply-change` → `/openspec-archive-change`).
 
 ## Приоритеты при доработках
 
@@ -50,14 +50,14 @@
 
 ## OpenSpec (spec-driven development)
 
-Структура: `openspec/` (`specs/`, `changes/`, `changes/archive/`). Скиллы и команды для Cursor (`.cursor/skills/openspec-*`, `.cursor/commands/opsx-*.md`), Devin Desktop (`.devin/skills/openspec-*`, `.devin/workflows/opsx-*.md`), OpenCode (`.opencode/skills/openspec-*`, `.opencode/commands/opsx-*.md`) и DeepSeek Harness (`.dsh/skills/openspec-*` + алиасы `opsx-*`, см. `.dsh/README.md`).
+Структура: `openspec/` (`specs/`, `changes/`, `changes/archive/`). Скиллы для всех инструментов — один набор в `.agents/skills/` (OpenSpec 2.x); отдельных копий под Cursor/Devin/OpenCode и команд `/opsx-*` больше нет, скилл вызывается по имени. DeepSeek Harness берёт навыки из профиля — плагин `dsh-skillpack`, вызовы `/openspec-*`, локальных копий в проекте нет.
 
 ### Workflow
 
-- `/opsx-propose <idea>` — создать change с артефактами (proposal.md, design.md, tasks.md, specs/).
-- `/opsx-apply` — реализовать задачи из текущего change по спеке.
-- `/opsx-archive` — заархивировать завершённый change и обновить основные specs.
-- `/opsx-explore` — исследовать кодовую базу (тут: `docs/` + `references/`) перед предложением.
+- `/openspec-propose <idea>` — создать change с артефактами (proposal.md, design.md, tasks.md, specs/).
+- `/openspec-apply-change` — реализовать задачи из текущего change по спеке.
+- `/openspec-archive-change` — заархивировать завершённый change и обновить основные specs.
+- `/openspec-explore` — исследовать кодовую базу (тут: `docs/` + `references/`) перед предложением.
 
 ### Когда использовать
 
