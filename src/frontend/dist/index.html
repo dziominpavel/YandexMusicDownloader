@@ -126,6 +126,8 @@
   </main>
 </div>
 
+<div id="appVersionBadge" class="app-version" aria-label="Версия приложения">сборка без версии</div>
+
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
 <div id="dropOverlay" class="drop-overlay" hidden>
@@ -228,6 +230,14 @@
           <div id="sRejectedList" class="rejected-list" hidden></div>
           <p id="sRejectedEmpty" class="help">Отклонённых совпадений нет.</p>
         </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>О приложении</h3>
+        <p class="about-row">
+          <span class="about-label">Версия приложения</span>
+          <output id="appVersion" class="about-value">сборка без версии</output>
+        </p>
       </section>
     </div>
     <footer class="modal-footer">

@@ -28,6 +28,10 @@ import (
 	"yamdl/internal/tagger"
 )
 
+// BuildVersion is embedded by the linker from the `version` file at build
+// time. An empty value means a development build without a released version.
+var BuildVersion string
+
 // App is bound to the frontend (window.go.main.App).
 type App struct {
 	ctx       context.Context
@@ -391,17 +395,23 @@ func (a *App) logFileLine() {
 	}
 }
 
+// appVersion returns the embedded version or a human-readable fallback.
+func appVersion() string {
+	if v := strings.TrimSpace(BuildVersion); v != "" {
+		return v
+	}
+	return "сборка без версии"
+}
+
+func (a *App) AppVersion() string { return appVersion() }
+
 // buildSummary describes the running binary.
 func buildSummary() string {
+	parts := []string{"версия: " + appVersion()}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
-		return "версия: unknown"
+		return strings.Join(parts, ", ")
 	}
-	version := info.Main.Version
-	if version == "" {
-		version = "unknown"
-	}
-	parts := []string{"версия: " + version}
 	var rev, at string
 	modified := false
 	for _, s := range info.Settings {

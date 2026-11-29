@@ -2,6 +2,8 @@
   'use strict';
 
   const $ = (id) => document.getElementById(id);
+  const NO_VERSION = 'сборка без версии';
+  let versionText = NO_VERSION;
   const events = (name, fn) => {
     if (window.runtime && typeof window.runtime.EventsOn === 'function') {
       window.runtime.EventsOn(name, fn);
@@ -102,6 +104,8 @@
   const settingsOverlay = $('settingsOverlay');
   const settingsCard = $('settingsCard');
   const settingsClose = $('settingsClose');
+  const appVersionOut = $('appVersion');
+  const appVersionBadge = $('appVersionBadge');
   const sToken = $('sToken');
   const sOutput = $('sOutput');
   const sOutputPick = $('sOutputPick');
@@ -1379,6 +1383,7 @@
   function openSettings() {
     if (!settingsOverlay) return;
     if (settingsError) settingsError.textContent = '';
+    renderAppVersion();
     callApp('GetSettings').then((s) => {
       if (sToken) sToken.value = s.Token || '';
       if (sLibrary) sLibrary.value = s.LibraryDir || '';
@@ -1692,6 +1697,7 @@
   events('window-shown', () => {
     startBoot();
     refreshQueue();
+    loadAppVersion();
     if (input) input.focus();
   });
 
@@ -1708,6 +1714,28 @@
   }
 
   // --- Init ---
+  function renderAppVersion() {
+    if (appVersionOut) appVersionOut.textContent = versionText;
+    if (appVersionBadge) {
+      appVersionBadge.textContent = versionText && versionText !== NO_VERSION
+        ? 'v' + versionText
+        : NO_VERSION;
+    }
+  }
+  function loadAppVersion() {
+    versionText = NO_VERSION;
+    renderAppVersion();
+    const api = app();
+    if (!api || typeof api.AppVersion !== 'function') return;
+    callApp('AppVersion').then((v) => {
+      versionText = String(v || NO_VERSION);
+      renderAppVersion();
+    }).catch((e) => {
+      appendLog('[error] AppVersion: ' + e, 'err');
+      versionText = NO_VERSION;
+      renderAppVersion();
+    });
+  }
   if (boot) {
     if (typeof setTimeout !== 'function') {
       dismissBoot();
@@ -1731,6 +1759,7 @@
   setQualityStatus('FLAC: проверок не было');
   applyState(null);
   if (input) input.focus();
+  loadAppVersion();
   loadQualityStatus();
   refreshQueue();
   if (typeof setTimeout === 'function') {
@@ -1757,6 +1786,7 @@
     getFilter: () => filterSource,
     openSettings,
     closeSettings,
+    refreshAppVersion: loadAppVersion,
     isDirty,
     openConfirm,
     closeConfirm,

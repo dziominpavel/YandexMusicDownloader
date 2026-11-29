@@ -41,7 +41,11 @@ try {
 
         Push-Location (Join-Path $root 'src')
         try {
-            go build -tags 'desktop,production' -ldflags '-H=windowsgui' -o (Join-Path $root 'app.exe') ./cmd/app
+            # The same `version` file feeds the exe resource, the archive name
+            # and the value shown in Settings / written to the log header.
+            go build -tags 'desktop,production' `
+                -ldflags "-H=windowsgui -X=yamdl/internal/ui.BuildVersion=$version" `
+                -o (Join-Path $root 'app.exe') ./cmd/app
             if ($LASTEXITCODE -ne 0) { throw "go build failed with exit code $LASTEXITCODE" }
         } finally {
             Pop-Location

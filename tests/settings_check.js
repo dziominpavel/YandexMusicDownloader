@@ -144,6 +144,44 @@ const settings = {
   check('фокус в первом поле', document.activeElement === registry['sToken'],
     document.activeElement && document.activeElement.id);
   check('снимок чистый', api.isDirty() === false);
+  check('бейдж на главном экране: fallback без сборки',
+    registry['appVersionBadge'].textContent === 'сборка без версии',
+    registry['appVersionBadge'].textContent);
+
+  console.log('scenario: version from the running build');
+  window.go.ui.App.AppVersion = async () => '1.0.0';
+  api.refreshAppVersion();
+  await tick();
+  await api.openSettings();
+  await tick();
+  check('версия сборки показана', registry['appVersion'].textContent === '1.0.0',
+    registry['appVersion'].textContent);
+  check('версия не портит снимок', api.isDirty() === false);
+  check('бейдж на главном экране показывает версию',
+    registry['appVersionBadge'].textContent === 'v1.0.0',
+    registry['appVersionBadge'].textContent);
+
+  console.log('scenario: version fallback without binding');
+  delete window.go.ui.App.AppVersion;
+  api.refreshAppVersion();
+  await tick();
+  await api.openSettings();
+  await tick();
+  check('без биндинга показан fallback', registry['appVersion'].textContent === 'сборка без версии',
+    registry['appVersion'].textContent);
+  check('бейдж без биндинга тоже fallback',
+    registry['appVersionBadge'].textContent === 'сборка без версии',
+    registry['appVersionBadge'].textContent);
+  window.go.ui.App.AppVersion = async () => '';
+  api.refreshAppVersion();
+  await tick();
+  await api.openSettings();
+  await tick();
+  check('пустая версия тоже fallback', registry['appVersion'].textContent === 'сборка без версии',
+    registry['appVersion'].textContent);
+  check('бейдж при пустой версии тоже fallback',
+    registry['appVersionBadge'].textContent === 'сборка без версии',
+    registry['appVersionBadge'].textContent);
 
   console.log('scenario: rejected matches list and undo');
   const rejectedList = registry['sRejectedList'];

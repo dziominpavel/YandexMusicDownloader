@@ -134,6 +134,13 @@ code { font-family: var(--font-mono); font-size: .92em; background: var(--surfac
   flex: 1; min-height: 0; width: 100%; max-width: 1040px; margin: 0 auto;
   padding: 6px 24px 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden;
 }
+
+/* Версия сборки: всегда видна справа внизу, не мешает окну и модальным слоям. */
+.app-version {
+  position: fixed; right: 14px; bottom: 8px; z-index: 2;
+  font-size: 10px; line-height: 1; letter-spacing: .02em;
+  color: var(--text-faint); pointer-events: none; user-select: none;
+}
 .card {
   background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, 0)), var(--surface);
   border: 1px solid var(--border);
@@ -376,6 +383,9 @@ body[data-state="settled"] .link-row { margin-top: 0; }
 .settings-section { padding: 8px 0 10px; border-bottom: 1px solid var(--border); }
 .settings-section-wide { grid-column: 1 / -1; border-bottom: 0; }
 .settings-section h3 { margin: 0 0 10px; font-size: 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--text-muted); }
+.about-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin: 0; }
+.about-label { font-size: 12px; color: var(--text-muted); }
+.about-value { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
 .rejected-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .rejected-title { margin: 0 0 7px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .rejected-list { max-height: 170px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
