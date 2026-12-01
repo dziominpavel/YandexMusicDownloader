@@ -27,11 +27,14 @@ type Release struct {
 	Version Version
 	Notes   string
 	ZipURL  string
+	// Digest is the lowercase sha256 hex of the archive.
+	Digest string
 }
 
 type githubAsset struct {
 	Name               string `json:"name"`
 	BrowserDownloadURL string `json:"browser_download_url"`
+	Digest             string `json:"digest"`
 }
 
 type githubRelease struct {
@@ -77,9 +80,14 @@ func FetchLatest(ctx context.Context, client *http.Client, endpoint string) (Rel
 	}
 	name := fmt.Sprintf("YandexMusicDownloader-%s-win-x64.zip", ver)
 	for _, asset := range doc.Assets {
-		if asset.Name == name && asset.BrowserDownloadURL != "" {
-			return Release{Version: ver, Notes: doc.Body, ZipURL: asset.BrowserDownloadURL}, nil
+		if asset.Name != name || asset.BrowserDownloadURL == "" {
+			continue
 		}
+		digest, err := ParseDigest(asset.Digest)
+		if err != nil {
+			return Release{}, err
+		}
+		return Release{Version: ver, Notes: doc.Body, ZipURL: asset.BrowserDownloadURL, Digest: digest}, nil
 	}
 	return Release{}, ErrNoArchive
 }

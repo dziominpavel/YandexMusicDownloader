@@ -14,6 +14,8 @@ import (
 
 // updateFake stands in for the network, the archive and the launched updater,
 // so the App methods run without a real release and without a window.
+const fakeDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
 type updateFake struct {
 	mu sync.Mutex
 
@@ -28,6 +30,9 @@ type updateFake struct {
 	probeErr error
 	startErr error
 	copyErr  error
+
+	// digest is what the fake download reports for the archive it wrote.
+	digest string
 
 	fetches   int
 	downloads int
@@ -46,7 +51,7 @@ type updateFake struct {
 func newUpdateFake(t *testing.T) *updateFake {
 	t.Helper()
 	root := t.TempDir()
-	f := &updateFake{root: root, install: filepath.Join(root, "install")}
+	f := &updateFake{root: root, install: filepath.Join(root, "install"), digest: fakeDigest}
 	if err := os.MkdirAll(f.install, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +80,7 @@ func (f *updateFake) app(t *testing.T) *App {
 			}
 			return f.rel, nil
 		},
-		updateDownloadHook: func(ctx context.Context, url, dest string) error {
+		updateDownloadHook: func(ctx context.Context, url, dest string) (string, error) {
 			f.mu.Lock()
 			f.downloads++
 			gate, started := f.downloadGate, f.downloadStarted
@@ -90,9 +95,12 @@ func (f *updateFake) app(t *testing.T) *App {
 				<-gate
 			}
 			if f.downErr != nil {
-				return f.downErr
+				return "", f.downErr
 			}
-			return os.WriteFile(dest, []byte("zip"), 0o644)
+			if err := os.WriteFile(dest, []byte("zip"), 0o644); err != nil {
+				return "", err
+			}
+			return f.digest, nil
 		},
 		updateExtractHook: func(zipPath, stageDir string) (string, string, error) {
 			f.mu.Lock()
@@ -267,6 +275,7 @@ func TestApplyUpdateRepeatsIgnored(t *testing.T) {
 	f.rel = update.Release{
 		Version: update.Version{Major: 1, Minor: 2, Patch: 0},
 		ZipURL:  "https://example.test/rel.zip",
+		Digest:  fakeDigest,
 	}
 	f.downloadGate = make(chan struct{})
 	f.downloadStarted = make(chan struct{}, 1)
@@ -301,6 +310,7 @@ func TestApplyUpdateCopyFailureKeepsWindow(t *testing.T) {
 	f.rel = update.Release{
 		Version: update.Version{Major: 1, Minor: 2, Patch: 0},
 		ZipURL:  "https://example.test/rel.zip",
+		Digest:  fakeDigest,
 	}
 	f.copyErr = errors.New("нет места")
 	a := f.app(t)
@@ -333,6 +343,7 @@ func TestApplyUpdateStartsUpdaterAndQuits(t *testing.T) {
 	f.rel = update.Release{
 		Version: update.Version{Major: 1, Minor: 2, Patch: 0},
 		ZipURL:  "https://example.test/rel.zip",
+		Digest:  fakeDigest,
 	}
 	a := f.app(t)
 	if _, err := a.CheckUpdate(); err != nil {
@@ -376,4 +387,38 @@ func readText(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+func TestApplyUpdateChecksumMismatch(t *testing.T) {
+	withBuildVersion(t, "1.0.0")
+	f := newUpdateFake(t)
+	f.rel = update.Release{
+		Version: update.Version{Major: 1, Minor: 2, Patch: 0},
+		ZipURL:  "https://example.test/rel.zip",
+		Digest:  fakeDigest,
+	}
+	f.digest = strings.Repeat("0", 64)
+	a := f.app(t)
+	if _, err := a.CheckUpdate(); err != nil {
+		t.Fatal(err)
+	}
+
+	err := a.ApplyUpdate()
+	if err == nil || !strings.Contains(err.Error(), "контрольная сумма") {
+		t.Fatalf("err = %v, want checksum failure", err)
+	}
+	_, downloads, extracts, _, starts, quits := f.counts()
+	if downloads != 1 || extracts != 0 {
+		t.Fatalf("downloads = %d, extracts = %d, want 1/0", downloads, extracts)
+	}
+	if starts != 0 || quits != 0 {
+		t.Fatalf("starts = %d, quits = %d, want 0/0", starts, quits)
+	}
+	if _, statErr := os.Stat(f.workDir()); !os.IsNotExist(statErr) {
+		t.Fatal("work dir must be removed")
+	}
+	if readText(t, filepath.Join(f.install, "app.exe")) != "old-app" ||
+		readText(t, filepath.Join(f.install, "ffmpeg.exe")) != "old-ffmpeg" {
+		t.Fatal("install dir must stay untouched")
+	}
 }

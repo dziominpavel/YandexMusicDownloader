@@ -27,6 +27,7 @@ func TestReleaseFetch(t *testing.T) {
 			{
 				"name": "YandexMusicDownloader-1.2.0-win-x64.zip",
 				"url": %q,
+				"digest": "sha256:7f2d12642932db964147a40ca25398fe1f5ad9fb9f796db2f3c20c7ab676da2f",
 				"browser_download_url": %q
 			}
 		]

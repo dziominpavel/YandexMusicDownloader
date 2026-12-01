@@ -2,7 +2,6 @@ package update
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,11 +28,11 @@ func Swap(install, stage string, start func(string) error) error {
 	}
 	if err != nil {
 		// One recovery block for both steps: restore the pair, then bring the
-		// previous build back.
+		// previous build back. The caller wraps the reason for the user.
 		_ = restoreBak(appDst)
 		_ = restoreBak(ffmpegDst)
 		_ = start(appDst)
-		return fmt.Errorf("не удалось подменить файлы: %w", err)
+		return err
 	}
 	_ = os.Remove(bakPath(appDst))
 	_ = os.Remove(bakPath(ffmpegDst))
@@ -74,7 +73,10 @@ func restoreBak(dst string) error {
 
 var (
 	swapRetryPause = 50 * time.Millisecond
-	swapRetryLimit = 2 * time.Second
+	// A closed window is not the only holder: the queue may still be finishing
+	// a conversion, and Defender scans the freshly written exe. Waiting is free
+	// here because the window is already gone.
+	swapRetryLimit = 15 * time.Second
 )
 
 // renameForSwap moves dst aside. A running executable cannot be renamed until
@@ -101,6 +103,25 @@ func renameBusy(err error) bool {
 	return errno == 32 || errno == 33
 }
 
+// writeStream copies src into dst with the given mode and removes a partial
+// dst when anything fails. It returns the number of bytes written.
+func writeStream(dst string, src io.Reader, mode os.FileMode) (int64, error) {
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return 0, err
+	}
+	n, copyErr := io.Copy(out, src)
+	closeErr := out.Close()
+	if copyErr != nil || closeErr != nil {
+		os.Remove(dst)
+		if copyErr != nil {
+			return 0, copyErr
+		}
+		return 0, closeErr
+	}
+	return n, nil
+}
+
 // CopyFile streams src into dst and removes a partial dst on failure.
 func CopyFile(src, dst string) error {
 	in, err := os.Open(src)
@@ -108,20 +129,6 @@ func CopyFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, in)
-	closeErr := out.Close()
-	if copyErr != nil {
-		os.Remove(dst)
-		return copyErr
-	}
-	if closeErr != nil {
-		os.Remove(dst)
-		return closeErr
-	}
-	return nil
+	_, err = writeStream(dst, in, 0o755)
+	return err
 }

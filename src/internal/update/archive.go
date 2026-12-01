@@ -3,7 +3,6 @@ package update
 import (
 	"archive/zip"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -74,19 +73,7 @@ func copyZipFile(f *zip.File, dest string) error {
 		return err
 	}
 	defer rc.Close()
-	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(out, rc)
-	closeErr := out.Close()
 	// A truncated exe would only surface later, as a spawn error after the swap.
-	if copyErr != nil || closeErr != nil {
-		os.Remove(dest)
-		if copyErr != nil {
-			return copyErr
-		}
-		return closeErr
-	}
-	return nil
+	_, err = writeStream(dest, rc, 0o644)
+	return err
 }

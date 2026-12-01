@@ -193,6 +193,9 @@
   // updateOffered is true only when the checked release is newer.
   let updateBusy = false;
   let updateOffered = false;
+  // updateGen identifies the current request: an answer from an older one must
+  // not repaint the section or unblock a newer request.
+  let updateGen = 0;
 
   function announce(text) {
     if (!progressAnnounce || !text) return;
@@ -1642,20 +1645,29 @@
     if (updateApplyBtn) updateApplyBtn.disabled = disabled;
   }
 
-  // beginUpdateRequest and endUpdateRequest are the one place that moves the
-  // busy flag and the buttons; both requests go through them.
+  // beginUpdateRequest marks a request in flight and returns its generation;
+  // endUpdateRequest settles only the request that is still current, so a late
+  // answer from a cancelled one cannot unblock a newer request.
   function beginUpdateRequest(text) {
+    const gen = ++updateGen;
     updateBusy = true;
     setUpdateControls(true);
     setUpdateStatus(text);
+    return gen;
   }
 
-  function endUpdateRequest() {
+  function isCurrent(gen) {
+    return gen === updateGen;
+  }
+
+  function endUpdateRequest(gen) {
+    if (!isCurrent(gen)) return;
     updateBusy = false;
     setUpdateControls(false);
   }
 
   function cancelUpdateRequest() {
+    const gen = ++updateGen;
     if (canCall('CancelUpdate')) {
       try {
         // The backend may already be gone while the overlay closes.
@@ -1664,7 +1676,7 @@
         // Closing the window must still work.
       }
     }
-    endUpdateRequest();
+    endUpdateRequest(gen);
   }
 
   // CheckUpdate runs only from this button: opening settings never calls it.
@@ -1675,18 +1687,18 @@
       return;
     }
     clearUpdateOffer();
-    beginUpdateRequest('Проверка…');
+    const gen = beginUpdateRequest('Проверка…');
     Promise.resolve()
       .then(() => app().CheckUpdate())
       .then((info) => {
-        if (updateBusy) renderUpdate(info);
+        if (isCurrent(gen)) renderUpdate(info);
       })
       .catch((e) => {
-        if (!updateBusy) return;
+        if (!isCurrent(gen)) return;
         clearUpdateOffer();
         setUpdateStatus(String(e));
       })
-      .then(endUpdateRequest);
+      .then(() => endUpdateRequest(gen));
   }
 
   function applyUpdate() {
@@ -1694,13 +1706,15 @@
       setUpdateStatus('Обновление недоступно в этой сборке');
       return;
     }
-    beginUpdateRequest('Скачивание…');
+    const gen = beginUpdateRequest('Скачивание…');
     // On success the window closes for the swap; a Go error arrives as a
     // rejected promise and keeps the offer on screen.
     Promise.resolve()
       .then(() => app().ApplyUpdate())
-      .catch((e) => setUpdateStatus(String(e)))
-      .then(endUpdateRequest);
+      .catch((e) => {
+        if (isCurrent(gen)) setUpdateStatus(String(e));
+      })
+      .then(() => endUpdateRequest(gen));
   }
 
   // askUpdate takes the queue snapshot first, so the question can warn that

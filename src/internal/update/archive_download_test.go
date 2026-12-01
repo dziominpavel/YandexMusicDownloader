@@ -32,7 +32,7 @@ func TestArchiveStreamsZip(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	dest := filepath.Join(root, "rel.zip")
-	if err := DownloadZip(context.Background(), srv.Client(), srv.URL, dest); err != nil {
+	if _, err := DownloadZip(context.Background(), srv.Client(), srv.URL, dest); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(dest)
@@ -61,7 +61,7 @@ func TestArchiveStreamHTTPError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	err := DownloadZip(context.Background(), srv.Client(), srv.URL, dest)
+	_, err := DownloadZip(context.Background(), srv.Client(), srv.URL, dest)
 	if err == nil || !strings.Contains(err.Error(), "не удалось") {
 		t.Fatalf("err = %v", err)
 	}
@@ -73,7 +73,7 @@ func TestArchiveStreamHTTPError(t *testing.T) {
 func TestArchiveStreamNetworkError(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "rel.zip")
 	client := &http.Client{Transport: roundTripErr{}}
-	err := DownloadZip(context.Background(), client, "http://127.0.0.1:1/a.zip", dest)
+	_, err := DownloadZip(context.Background(), client, "http://127.0.0.1:1/a.zip", dest)
 	if err == nil || !strings.Contains(err.Error(), "не удалось") {
 		t.Fatalf("err = %v", err)
 	}

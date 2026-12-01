@@ -105,7 +105,11 @@ func (a *App) ApplyUpdate() error {
 	}()
 
 	zipPath := filepath.Join(work, "release.zip")
-	if err := a.downloadZip(ctx, offer.ZipURL, zipPath); err != nil {
+	got, err := a.downloadZip(ctx, offer.ZipURL, zipPath)
+	if err != nil {
+		return err
+	}
+	if err := update.VerifyDigest(offer.Digest, got); err != nil {
 		return err
 	}
 	stage := filepath.Join(work, "stage")
@@ -133,6 +137,21 @@ func (a *App) setUpdateOffer(rel *update.Release) {
 	a.mu.Lock()
 	a.updateOffer = rel
 	a.mu.Unlock()
+}
+
+// logUpdateFailure surfaces a failed swap from the previous run: the updater
+// has no window, so it leaves the reason in a marker next to the application.
+func (a *App) logUpdateFailure() {
+	install, err := a.exeDir()
+	if err != nil {
+		return
+	}
+	reason, err := update.ReadFailure(install)
+	if err != nil || reason == "" {
+		return
+	}
+	a.log("обновление не удалось: "+reason, "error")
+	_ = update.RemoveFailure(install)
 }
 
 // CancelUpdate stops an in-flight check or download. Closing the settings
@@ -175,7 +194,7 @@ func (a *App) fetchRelease(ctx context.Context) (update.Release, error) {
 	return update.FetchLatest(ctx, &http.Client{Timeout: updateHTTPTimeout}, update.LatestReleaseURL)
 }
 
-func (a *App) downloadZip(ctx context.Context, url, dest string) error {
+func (a *App) downloadZip(ctx context.Context, url, dest string) (string, error) {
 	if a.updateDownloadHook != nil {
 		return a.updateDownloadHook(ctx, url, dest)
 	}

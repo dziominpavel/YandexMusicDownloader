@@ -95,7 +95,7 @@ type App struct {
 	// update*Hook, copySelfHook and exeDirHook are test seams for the
 	// self-update; nil means the real implementation.
 	updateFetchHook    func(context.Context) (update.Release, error)
-	updateDownloadHook func(context.Context, string, string) error
+	updateDownloadHook func(context.Context, string, string) (string, error)
 	updateExtractHook  func(string, string) (string, string, error)
 	updateProbeHook    func(string) error
 	updateStartHook    func(string, []string) error
@@ -465,6 +465,7 @@ func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
 	a.writeLogHeader()
 	a.logFileLine()
+	a.logUpdateFailure()
 	a.log(a.ready, "info")
 	if a.readyNote != "" {
 		a.log(a.readyNote, "info")

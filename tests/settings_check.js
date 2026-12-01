@@ -370,6 +370,80 @@ const settings = {
   check('статус «Скачивание…»', updStatus.textContent.startsWith('Скачивание'),
     updStatus.textContent);
 
+  console.log('scenario: late answer of a cancelled check is ignored');
+  const pendingChecks = [];
+  window.go.ui.App.CheckUpdate = () => new Promise((resolve) => { pendingChecks.push(resolve); });
+  await api.openSettings();
+  await tick();
+  updCheck.onclick();
+  await tick();
+  api.closeSettings(true);
+  await api.openSettings();
+  await tick();
+  updCheck.onclick();
+  await tick();
+  check('ожидаются два запроса', pendingChecks.length === 2, String(pendingChecks.length));
+  // Поздний ответ отменённого запроса приходит, пока идёт новый.
+  pendingChecks[0]({
+    available: true, version: '9.9.9', notes: 'поздний ответ',
+    message: 'Доступна версия 9.9.9',
+  });
+  await tick();
+  await tick();
+  check('поздний ответ не перерисовал секцию', updStatus.textContent === 'Проверка…', updStatus.textContent);
+  check('поздний ответ не показал кнопку обновления', updApply.hidden === true);
+  check('новый запрос всё ещё блокирует кнопку', updCheck.disabled === true);
+  pendingChecks[1]({ available: false, version: '', notes: '', message: 'У вас последняя версия' });
+  await tick();
+  await tick();
+  check('новый ответ показан', updStatus.textContent === 'У вас последняя версия', updStatus.textContent);
+  check('после ответа кнопка активна', updCheck.disabled === false);
+
+  console.log('scenario: closing settings cancels a running download');
+  let downloadResolve = null;
+  let applyStarts = 0;
+  window.go.ui.App.ApplyUpdate = () => {
+    applyStarts++;
+    return new Promise((resolve) => { downloadResolve = resolve; });
+  };
+  updateReply = { available: true, version: '1.2.0', notes: 'заметки', message: 'Доступна версия 1.2.0' };
+  window.go.ui.App.CheckUpdate = async () => updateReply;
+  await api.openSettings();
+  await tick();
+  updCheck.onclick();
+  await tick();
+  await tick();
+  updApply.onclick();
+  await tick();
+  await tick();
+  registry['confirmOk'].onclick();
+  await tick();
+  await tick();
+  check('скачивание началось', applyStarts === 1, String(applyStarts));
+  const cancelsBeforeDownload = cancelCalls;
+  api.closeSettings(true);
+  await tick();
+  check('CancelUpdate вызван при закрытии во время скачивания',
+    cancelCalls === cancelsBeforeDownload + 1, String(cancelCalls));
+  // Новый запрос уже идёт, когда приходит ответ отменённого скачивания.
+  const laterChecks = [];
+  window.go.ui.App.CheckUpdate = () => new Promise((resolve) => { laterChecks.push(resolve); });
+  await api.openSettings();
+  await tick();
+  updCheck.onclick();
+  await tick();
+  downloadResolve(null);
+  await tick();
+  await tick();
+  check('ответ отменённого скачивания не разблокировал кнопку новой проверки',
+    updCheck.disabled === true);
+  check('статус новой проверки не затёрт', updStatus.textContent === 'Проверка…', updStatus.textContent);
+  laterChecks[0]({ available: false, message: 'У вас последняя версия' });
+  await tick();
+  await tick();
+  check('после ответа секция показывает последнюю версию',
+    updStatus.textContent === 'У вас последняя версия', updStatus.textContent);
+
   console.log('scenario: save writes only settings');
   let saved = null;
   const checksBeforeSave = updateCalls;
