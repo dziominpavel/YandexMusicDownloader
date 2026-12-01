@@ -386,6 +386,10 @@ body[data-state="settled"] .link-row { margin-top: 0; }
 .about-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin: 0; }
 .about-label { font-size: 12px; color: var(--text-muted); }
 .about-value { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.about-update { margin-top: 10px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.about-status { margin: 0; min-height: 15px; font-size: 12px; line-height: 1.4; color: var(--text-muted); overflow-wrap: anywhere; }
+.update-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.update-notes { margin: 0; max-height: 110px; max-width: 100%; overflow: auto; padding: 6px 8px; font: inherit; font-size: 12px; line-height: 1.45; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 6px; }
 .rejected-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .rejected-title { margin: 0 0 7px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .rejected-list { max-height: 170px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }

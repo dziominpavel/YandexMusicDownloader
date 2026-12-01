@@ -26,6 +26,7 @@ import (
 	"yamdl/internal/queue"
 	"yamdl/internal/resolver"
 	"yamdl/internal/tagger"
+	"yamdl/internal/update"
 )
 
 // BuildVersion is embedded by the linker from the `version` file at build
@@ -83,6 +84,25 @@ type App struct {
 	resolveHook   queue.ResolveFunc
 	downloadHook  queue.DownloadFunc
 	duplicateHook queue.DuplicateFunc
+
+	// updateOffer is the release the window may apply; nil means no newer
+	// release was offered, so there is nothing to apply.
+	updateOffer *update.Release
+	// updateBusy is true while a check or an update request is in flight.
+	updateBusy   bool
+	updateCancel context.CancelFunc
+
+	// update*Hook, copySelfHook and exeDirHook are test seams for the
+	// self-update; nil means the real implementation.
+	updateFetchHook    func(context.Context) (update.Release, error)
+	updateDownloadHook func(context.Context, string, string) error
+	updateExtractHook  func(string, string) (string, string, error)
+	updateProbeHook    func(string) error
+	updateStartHook    func(string, []string) error
+	updateQuitHook     func()
+	updateTempDirHook  func() (string, error)
+	copySelfHook       func(string) error
+	exeDirHook         func() (string, error)
 }
 
 // SetLogFile attaches the diagnostic file log. Called by main before the

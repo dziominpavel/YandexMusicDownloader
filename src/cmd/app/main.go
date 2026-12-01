@@ -3,6 +3,8 @@ package main
 
 import (
 	"log"
+	"os"
+	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -12,9 +14,22 @@ import (
 	"yamdl/frontend"
 	"yamdl/internal/applog"
 	"yamdl/internal/ui"
+	"yamdl/internal/update"
 )
 
 func main() {
+	// Swap mode runs before the log and the window, so the journal stays
+	// closed and a second window does not appear.
+	if handled, err := update.RunSwapMode(os.Args, startUpdatedExe); handled {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	// The updater cannot delete its own copy, so the leftovers of the last
+	// update are removed here, once the window is about to open.
+	update.SweepTemp(os.TempDir(), time.Hour)
+
 	// Open the diagnostic log before anything else, so startup errors
 	// found before the window exists still reach the file.
 	appLog, logErr := applog.OpenDefault(applog.MaxBytes)
@@ -50,6 +65,10 @@ func main() {
 	}); err != nil {
 		fatal(appLog, "wails: "+err.Error(), err)
 	}
+}
+
+func startUpdatedExe(exe string) error {
+	return update.Launch(exe)
 }
 
 // fatal writes the last error to the diagnostic log (when open) and then

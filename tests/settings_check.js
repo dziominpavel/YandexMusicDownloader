@@ -243,5 +243,145 @@ const settings = {
   check('Отмена закрыла без вопроса', !registry['settingsOverlay'].classList.contains('open'));
   check('confirm не показывался', !registry['confirmOverlay'].classList.contains('open'));
 
+  console.log('scenario: update section starts idle');
+  let updateCalls = 0;
+  let updateReply = {
+    available: true, version: '1.2.0', notes: '**Добавлено** <b>пункт</b>',
+    message: 'Доступна версия 1.2.0',
+  };
+  window.go.ui.App.CheckUpdate = async () => { updateCalls++; return updateReply; };
+  window.go.ui.App.GetQueue = async () => ({
+    tasks: [], sources: [], total: 0, active: 0, waiting: 0, review: 0,
+  });
+  const updCheck = document.getElementById('updateCheck');
+  const updStatus = document.getElementById('updateStatus');
+  const updBlock = document.getElementById('updateBlock');
+  const updVersion = document.getElementById('updateVersion');
+  const updNotes = document.getElementById('updateNotes');
+  const updApply = document.getElementById('updateApply');
+  await api.openSettings();
+  await tick();
+  check('открытие настроек не запускает проверку', updateCalls === 0, String(updateCalls));
+  check('кнопка «Проверить версию» видна', updCheck.hidden === false);
+  check('блок обновления скрыт', updBlock.hidden === true);
+  check('кнопка обновления скрыта', updApply.hidden === true);
+
+  console.log('scenario: newer release is offered as text');
+  updCheck.onclick();
+  await tick();
+  await tick();
+  check('проверка вызвана один раз', updateCalls === 1, String(updateCalls));
+  check('статус проверки', updStatus.textContent === 'Доступна версия 1.2.0', updStatus.textContent);
+  check('номер новой версии', updVersion.textContent === '1.2.0', updVersion.textContent);
+  check('заметки вставлены как текст', updNotes.textContent === updateReply.notes, updNotes.textContent);
+  check('блок обновления показан', updBlock.hidden === false);
+  check('кнопка обновления показана', updApply.hidden === false);
+  check('проверка не пачкает форму', api.isDirty() === false);
+
+  console.log('scenario: same version hides the update button');
+  updateReply = { available: false, version: '', notes: '', message: 'У вас последняя версия' };
+  updCheck.onclick();
+  await tick();
+  await tick();
+  check('текст последней версии', updStatus.textContent === 'У вас последняя версия', updStatus.textContent);
+  check('кнопка обновления скрыта', updApply.hidden === true);
+  check('блок обновления скрыт', updBlock.hidden === true);
+
+  console.log('scenario: repeat click while the check runs');
+  let pendingReply = null;
+  let pendingCalls = 0;
+  window.go.ui.App.CheckUpdate = () => {
+    pendingCalls++;
+    return new Promise((resolve) => { pendingReply = resolve; });
+  };
+  updCheck.onclick();
+  await tick();
+  check('статус «Проверка…»', updStatus.textContent === 'Проверка…', updStatus.textContent);
+  check('кнопка заблокирована', updCheck.disabled === true);
+  updCheck.onclick();
+  await tick();
+  check('вторая проверка не начата', pendingCalls === 1, String(pendingCalls));
+  pendingReply({ available: false, message: 'У вас последняя версия' });
+  await tick();
+  await tick();
+  check('кнопка снова активна', updCheck.disabled === false);
+
+  console.log('scenario: closing settings cancels the request');
+  let cancelCalls = 0;
+  window.go.ui.App.CancelUpdate = async () => { cancelCalls++; };
+  window.go.ui.App.CheckUpdate = () => { pendingCalls++; return new Promise(() => {}); };
+  api.closeSettings(true);
+  await api.openSettings();
+  await tick();
+  updCheck.onclick();
+  await tick();
+  api.closeSettings(true);
+  await tick();
+  check('CancelUpdate вызван при закрытии', cancelCalls === 1, String(cancelCalls));
+
+  console.log('scenario: update confirm has its own labels');
+  let confirmRuns = 0;
+  api.openConfirm('Обновить приложение?', 'Незаконченное пропадёт.', () => { confirmRuns++; }, 'settings', {
+    cancel: 'Отмена', ok: 'Обновить и перезапустить', danger: false,
+  });
+  check('своя подпись отмены', registry['confirmCancel'].textContent === 'Отмена',
+    registry['confirmCancel'].textContent);
+  check('своя подпись согласия', registry['confirmOk'].textContent === 'Обновить и перезапустить',
+    registry['confirmOk'].textContent);
+  check('согласие не красное', !registry['confirmOk'].classList.contains('btn-danger'));
+  api.closeConfirm();
+  check('подписи вернулись', registry['confirmCancel'].textContent === 'Остаться' &&
+    registry['confirmOk'].textContent === 'Закрыть без сохранения',
+    registry['confirmCancel'].textContent + '/' + registry['confirmOk'].textContent);
+  check('кнопка снова красная', registry['confirmOk'].classList.contains('btn-danger'));
+
+  console.log('scenario: queue warning and consent before the swap');
+  let applyCalls = 0;
+  window.go.ui.App.ApplyUpdate = async () => { applyCalls++; return null; };
+  window.go.ui.App.GetQueue = async () => ({
+    tasks: [], sources: [], total: 2, active: 1, waiting: 1, review: 0,
+  });
+  updateReply = { available: true, version: '1.2.0', notes: 'заметки', message: 'Доступна версия 1.2.0' };
+  window.go.ui.App.CheckUpdate = async () => { updateCalls++; return updateReply; };
+  await api.openSettings();
+  await tick();
+  updCheck.onclick();
+  await tick();
+  await tick();
+  updApply.onclick();
+  await tick();
+  await tick();
+  check('заголовок вопроса', registry['confirmTitle'].textContent === 'Обновить приложение?',
+    registry['confirmTitle'].textContent);
+  check('в вопросе сказано про пропажу', registry['confirmText'].textContent.includes('пропад'),
+    registry['confirmText'].textContent);
+  check('до согласия подмена не началась', applyCalls === 0, String(applyCalls));
+  registry['confirmCancel'].onclick();
+  await tick();
+  check('отказ не начинает подмену', applyCalls === 0, String(applyCalls));
+  check('настройки остались открыты', registry['settingsOverlay'].classList.contains('open'));
+  updApply.onclick();
+  await tick();
+  await tick();
+  registry['confirmOk'].onclick();
+  await tick();
+  await tick();
+  check('после согласия вызван ApplyUpdate', applyCalls === 1, String(applyCalls));
+  check('статус «Скачивание…»', updStatus.textContent.startsWith('Скачивание'),
+    updStatus.textContent);
+
+  console.log('scenario: save writes only settings');
+  let saved = null;
+  const checksBeforeSave = updateCalls;
+  window.go.ui.App.SaveSettings = async (s) => { saved = s; return ''; };
+  await api.openSettings();
+  await tick();
+  registry['sSave'].onclick();
+  await tick();
+  await tick();
+  check('Save получил настройки', saved && typeof saved === 'object');
+  check('в сохранении нет версии', !!saved && !('Version' in saved) && !('Update' in saved));
+  check('сохранение не запускает проверку', updateCalls === checksBeforeSave, String(updateCalls));
+
   process.exit(failures ? 1 : 0);
 })();

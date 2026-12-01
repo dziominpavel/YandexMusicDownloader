@@ -238,6 +238,18 @@
           <span class="about-label">Версия приложения</span>
           <output id="appVersion" class="about-value">сборка без версии</output>
         </p>
+        <div class="about-update">
+          <button type="button" id="updateCheck" class="btn btn-secondary">Проверить версию</button>
+          <p id="updateStatus" class="about-status" role="status" aria-live="polite"></p>
+          <div id="updateBlock" class="update-offer" hidden>
+            <p class="about-row">
+              <span class="about-label">Новая версия</span>
+              <output id="updateVersion" class="about-value"></output>
+            </p>
+            <pre id="updateNotes" class="update-notes"></pre>
+            <button type="button" id="updateApply" class="btn btn-primary" hidden>Обновить и перезапустить</button>
+          </div>
+        </div>
       </section>
     </div>
     <footer class="modal-footer">

@@ -106,6 +106,12 @@
   const settingsClose = $('settingsClose');
   const appVersionOut = $('appVersion');
   const appVersionBadge = $('appVersionBadge');
+  const updateCheckBtn = $('updateCheck');
+  const updateStatusOut = $('updateStatus');
+  const updateBlock = $('updateBlock');
+  const updateVersionOut = $('updateVersion');
+  const updateNotesOut = $('updateNotes');
+  const updateApplyBtn = $('updateApply');
   const sToken = $('sToken');
   const sOutput = $('sOutput');
   const sOutputPick = $('sOutputPick');
@@ -183,6 +189,10 @@
   let confirmPreviousFocus = null;
   let activeModal = null;
   let queueReady = false;
+  // updateBusy is true while a version check or a download is running;
+  // updateOffered is true only when the checked release is newer.
+  let updateBusy = false;
+  let updateOffered = false;
 
   function announce(text) {
     if (!progressAnnounce || !text) return;
@@ -1384,6 +1394,9 @@
     if (!settingsOverlay) return;
     if (settingsError) settingsError.textContent = '';
     renderAppVersion();
+    // The update section always starts from the button: no check on open.
+    clearUpdateOffer();
+    setUpdateStatus('');
     callApp('GetSettings').then((s) => {
       if (sToken) sToken.value = s.Token || '';
       if (sLibrary) sLibrary.value = s.LibraryDir || '';
@@ -1456,6 +1469,7 @@
       return;
     }
     closeTokenHelp(false);
+    if (updateBusy) cancelUpdateRequest();
     settingsOverlay.classList.remove('open');
     settingsOverlay.setAttribute('aria-hidden', 'true');
     activeModal = null;
@@ -1586,24 +1600,186 @@
     };
   }
 
+  // --- Self-update section ---
+  // Default verbs of the unsaved-settings question: one copy for openConfirm
+  // and for the reset in closeConfirm.
+  const CONFIRM_DEFAULTS = { cancel: 'Остаться', ok: 'Закрыть без сохранения' };
+
+  function canCall(name) {
+    const api = app();
+    return !!api && typeof api[name] === 'function';
+  }
+
+  function setUpdateStatus(text) {
+    if (updateStatusOut) updateStatusOut.textContent = text || '';
+  }
+
+  function clearUpdateOffer() {
+    updateOffered = false;
+    if (updateBlock) updateBlock.hidden = true;
+    if (updateVersionOut) updateVersionOut.textContent = '';
+    if (updateNotesOut) updateNotesOut.textContent = '';
+    if (updateApplyBtn) updateApplyBtn.hidden = true;
+  }
+
+  function renderUpdate(info) {
+    if (!info || !info.available) {
+      clearUpdateOffer();
+      setUpdateStatus((info && info.message) || '');
+      return;
+    }
+    updateOffered = true;
+    setUpdateStatus(info.message || '');
+    if (updateVersionOut) updateVersionOut.textContent = info.version || '';
+    // The release body is plain text, never markup.
+    if (updateNotesOut) updateNotesOut.textContent = info.notes || '';
+    if (updateBlock) updateBlock.hidden = false;
+    if (updateApplyBtn) updateApplyBtn.hidden = false;
+  }
+
+  function setUpdateControls(disabled) {
+    if (updateCheckBtn) updateCheckBtn.disabled = disabled;
+    if (updateApplyBtn) updateApplyBtn.disabled = disabled;
+  }
+
+  // beginUpdateRequest and endUpdateRequest are the one place that moves the
+  // busy flag and the buttons; both requests go through them.
+  function beginUpdateRequest(text) {
+    updateBusy = true;
+    setUpdateControls(true);
+    setUpdateStatus(text);
+  }
+
+  function endUpdateRequest() {
+    updateBusy = false;
+    setUpdateControls(false);
+  }
+
+  function cancelUpdateRequest() {
+    if (canCall('CancelUpdate')) {
+      try {
+        // The backend may already be gone while the overlay closes.
+        Promise.resolve(app().CancelUpdate()).catch(() => {});
+      } catch (e) {
+        // Closing the window must still work.
+      }
+    }
+    endUpdateRequest();
+  }
+
+  // CheckUpdate runs only from this button: opening settings never calls it.
+  function checkVersion() {
+    if (updateBusy) return;
+    if (!canCall('CheckUpdate')) {
+      setUpdateStatus('Проверка версии недоступна в этой сборке');
+      return;
+    }
+    clearUpdateOffer();
+    beginUpdateRequest('Проверка…');
+    Promise.resolve()
+      .then(() => app().CheckUpdate())
+      .then((info) => {
+        if (updateBusy) renderUpdate(info);
+      })
+      .catch((e) => {
+        if (!updateBusy) return;
+        clearUpdateOffer();
+        setUpdateStatus(String(e));
+      })
+      .then(endUpdateRequest);
+  }
+
+  function applyUpdate() {
+    if (!canCall('ApplyUpdate')) {
+      setUpdateStatus('Обновление недоступно в этой сборке');
+      return;
+    }
+    beginUpdateRequest('Скачивание…');
+    // On success the window closes for the swap; a Go error arrives as a
+    // rejected promise and keeps the offer on screen.
+    Promise.resolve()
+      .then(() => app().ApplyUpdate())
+      .catch((e) => setUpdateStatus(String(e)))
+      .then(endUpdateRequest);
+  }
+
+  // askUpdate takes the queue snapshot first, so the question can warn that
+  // unfinished rows will not survive the restart.
+  function askUpdate() {
+    if (!updateOffered || updateBusy) return;
+    callApp('GetQueue')
+      .catch(() => null)
+      .then((snap) => {
+        let text = 'Скачается новая версия. Приложение закроется, файлы сборки заменятся и оно откроется снова.';
+        if (!snap) {
+          text += ' Проверить очередь не удалось: незаконченные задачи могут пропасть.';
+        } else {
+          const pending = (Number(snap.active) || 0) +
+            (Number(snap.waiting) || 0) + (Number(snap.review) || 0);
+          if (pending > 0) {
+            text += ' Незаконченные задачи пропадут: очередь живёт только до перезапуска.';
+          }
+        }
+        openConfirm('Обновить приложение?', text, applyUpdate, 'settings', {
+          cancel: 'Отмена',
+          ok: applyButtonText(),
+          danger: false,
+        });
+      });
+  }
+
+  // The dialog repeats the button it came from, so the two never disagree.
+  function applyButtonText() {
+    const text = updateApplyBtn && updateApplyBtn.textContent ? updateApplyBtn.textContent.trim() : '';
+    return text || 'Обновить и перезапустить';
+  }
+
+  if (updateCheckBtn) updateCheckBtn.onclick = checkVersion;
+  if (updateApplyBtn) updateApplyBtn.onclick = askUpdate;
+
   // --- Confirm dialog ---
-  function openConfirm(title, text, action, returnModal) {
+  function openConfirm(title, text, action, returnModal, labels) {
     if (!confirmOverlay) return;
     confirmAction = action;
     confirmReturn = returnModal || activeModal;
     confirmPreviousFocus = document.activeElement;
     if (confirmTitle) confirmTitle.textContent = title;
     if (confirmText) confirmText.textContent = text;
+    // Labels default to the unsaved-settings question; other questions pass
+    // their own verbs so the next question does not inherit them.
+    const cancelText = (labels && labels.cancel) || CONFIRM_DEFAULTS.cancel;
+    const okText = (labels && labels.ok) || CONFIRM_DEFAULTS.ok;
+    const danger = !labels || labels.danger !== false;
+    if (confirmCancel) confirmCancel.textContent = cancelText;
+    if (confirmOk) {
+      confirmOk.textContent = okText;
+      setConfirmDanger(danger);
+    }
     confirmOverlay.classList.add('open');
     confirmOverlay.setAttribute('aria-hidden', 'false');
     activeModal = 'confirm';
     if (confirmCancel) confirmCancel.focus();
   }
 
+  function setConfirmDanger(danger) {
+    if (!confirmOk) return;
+    if (danger) {
+      confirmOk.classList.add('btn-danger');
+      confirmOk.classList.remove('btn-primary');
+    } else {
+      confirmOk.classList.remove('btn-danger');
+      confirmOk.classList.add('btn-primary');
+    }
+  }
+
   function closeConfirm() {
     if (!confirmOverlay || !confirmOverlay.classList.contains('open')) return;
     confirmOverlay.classList.remove('open');
     confirmOverlay.setAttribute('aria-hidden', 'true');
+    // Restore the defaults so a later question starts from its own verbs.
+    if (confirmCancel) confirmCancel.textContent = CONFIRM_DEFAULTS.cancel;
+    if (confirmOk) confirmOk.textContent = CONFIRM_DEFAULTS.ok;
+    setConfirmDanger(true);
     activeModal = confirmReturn;
     confirmReturn = null;
     confirmAction = null;
@@ -1757,6 +1933,7 @@
   updateInputChrome();
   updateLogBadge();
   setQualityStatus('FLAC: проверок не было');
+  clearUpdateOffer();
   applyState(null);
   if (input) input.focus();
   loadAppVersion();
