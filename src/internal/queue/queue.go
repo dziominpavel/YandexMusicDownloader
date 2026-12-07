@@ -926,8 +926,9 @@ func (m *Manager) Snapshot() Snapshot {
 	return m.snapshotLocked()
 }
 
-// snapshotLocked builds the aggregate view. Positions are assigned to
-// waiting tasks in queue order.
+// snapshotLocked builds the aggregate view. Tasks are copied in queue
+// order, so a finished row stays where it was submitted. Positions are
+// assigned to waiting tasks in that same order.
 func (m *Manager) snapshotLocked() Snapshot {
 	snap := Snapshot{
 		Total:   len(m.tasks),
@@ -935,11 +936,6 @@ func (m *Manager) snapshotLocked() Snapshot {
 		Tasks:   make([]Task, 0, len(m.tasks)),
 		Sources: m.sourcesCopyLocked(),
 	}
-	// Список показывается тремя группами: активные (в порядке запуска),
-	// ожидающие и завершённые. Планировщик по-прежнему берёт задачи строго
-	// из FIFO m.tasks, поэтому видимый порядок = порядок запуска, а
-	// «качается N» всегда одной пачкой сверху.
-	var active, pending, terminal []Task
 	var share float64
 	pos := 0
 	for _, t := range m.tasks {
@@ -952,44 +948,35 @@ func (m *Manager) snapshotLocked() Snapshot {
 		case StateDone:
 			snap.Done++
 			share++
-			terminal = append(terminal, copied)
 		case StateSkipped:
 			snap.Skipped++
 			share++
-			terminal = append(terminal, copied)
 		case StateError:
 			snap.Failed++
 			share++
-			terminal = append(terminal, copied)
 		case StateCanceled:
 			snap.Canceled++
 			if t.Percent > 0 {
 				share += float64(t.Percent) / 100
 			}
-			terminal = append(terminal, copied)
 		case StateDownloading:
 			snap.Active++
 			if t.Percent > 0 {
 				share += float64(t.Percent) / 100
 			}
-			active = append(active, copied)
 		case StateNeedsReview:
 			snap.Review++
-			pending = append(pending, copied)
 		case StateQueued:
 			snap.Waiting++
 			pos++
 			copied.Position = pos
-			pending = append(pending, copied)
-		default:
-			pending = append(pending, copied)
 		}
 		if t.Total > 0 {
 			snap.BytesDone += t.Done
 			snap.BytesTotal += t.Total
 		}
+		snap.Tasks = append(snap.Tasks, copied)
 	}
-	snap.Tasks = append(append(active, pending...), terminal...)
 	if snap.Total > 0 {
 		snap.Percent = int(share*100/float64(snap.Total) + 0.5)
 		if snap.Percent > 100 {

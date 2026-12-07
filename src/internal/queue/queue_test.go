@@ -502,17 +502,19 @@ func TestWorkersChangeAppliesImmediately(t *testing.T) {
 	waitFor(t, "all done", func() bool { return m.Snapshot().Done == 3 })
 }
 
-// 2.5: список сгруппирован — активные сверху, ожидающие, затем завершённые.
-func TestSnapshotGroupsActiveFirst(t *testing.T) {
+// Список остаётся в порядке постановки: готовый трек не уезжает вниз,
+// а повтор ошибочной задачи встаёт в конец.
+func TestSnapshotKeepsSubmissionOrder(t *testing.T) {
 	sink := newTestSink()
 	resolve := func(_ context.Context, _ string) (Resolved, error) {
 		return Resolved{Label: "Альбом", Tracks: []*downloader.Track{
-			track("1"), track("2"), track("3"), track("4"),
+			track("1"), track("2"), track("3"),
 		}}, nil
 	}
-	gates := map[string]chan struct{}{}
-	for _, id := range []string{"1", "2", "3", "4"} {
-		gates[id] = make(chan struct{})
+	gates := map[string]chan struct{}{
+		"1": make(chan struct{}),
+		"2": make(chan struct{}),
+		"3": make(chan struct{}),
 	}
 	download := func(ctx context.Context, tr *downloader.Track, _ any, _ func(int64, int64)) (Result, error) {
 		select {
@@ -522,35 +524,91 @@ func TestSnapshotGroupsActiveFirst(t *testing.T) {
 			return Result{}, ctx.Err()
 		}
 	}
-	m := New(sink, resolve, download, nil, func() int { return 2 })
+	m := New(sink, resolve, download, nil, func() int { return 1 })
 	m.Submit([]string{"album"})
-	waitFor(t, "first two downloading", func() bool {
+	waitFor(t, "first downloading", func() bool {
 		s := m.Snapshot()
-		return s.Active == 2 && s.Waiting == 2
+		return s.Active == 1 && s.Waiting == 2
 	})
-
-	// Первый трек завершается, освободившийся слот занимает третий.
 	close(gates["1"])
-	waitFor(t, "third task starts", func() bool {
+	waitFor(t, "first done, second downloading, third waiting", func() bool {
 		s := m.Snapshot()
-		return s.Done == 1 && s.Active == 2 && s.Waiting == 1
+		return s.Done == 1 && s.Active == 1 && s.Waiting == 1
 	})
 	s := m.Snapshot()
-	got := make([]string, 0, len(s.Tasks))
-	for _, task := range s.Tasks {
-		got = append(got, task.TrackID)
+	got := trackIDs(s)
+	if fmt.Sprint(got) != "[1 2 3]" {
+		t.Fatalf("display order = %v, want [1 2 3]", got)
 	}
-	want := []string{"2", "3", "4", "1"} // активные, ожидание, завершённые
-	if fmt.Sprint(got) != fmt.Sprint(want) {
-		t.Fatalf("display order = %v, want %v", got, want)
+	if s.Tasks[0].State != StateDone || s.Tasks[1].State != StateDownloading || s.Tasks[2].State != StateQueued {
+		t.Fatalf("states = %s, %s, %s", s.Tasks[0].State, s.Tasks[1].State, s.Tasks[2].State)
 	}
 	if s.Tasks[2].Position != 1 {
 		t.Fatalf("waiting position = %d, want 1", s.Tasks[2].Position)
 	}
 	close(gates["2"])
 	close(gates["3"])
-	close(gates["4"])
-	waitFor(t, "all done", func() bool { return m.Snapshot().Done == 4 })
+	waitFor(t, "rest done", func() bool { return m.Snapshot().Done == 3 })
+}
+
+func TestRetryMovesFailedTaskToEnd(t *testing.T) {
+	sink := newTestSink()
+	resolve := func(_ context.Context, _ string) (Resolved, error) {
+		return Resolved{Label: "Альбом", Tracks: []*downloader.Track{
+			track("bad"), track("2"), track("3"),
+		}}, nil
+	}
+	gates := map[string]chan struct{}{
+		"2": make(chan struct{}),
+		"3": make(chan struct{}),
+	}
+	var attempts atomic.Int32
+	download := func(ctx context.Context, tr *downloader.Track, _ any, _ func(int64, int64)) (Result, error) {
+		if tr.ID == "bad" {
+			if attempts.Add(1) == 1 {
+				return Result{}, errors.New("сеть упала")
+			}
+			return Result{Format: "FLAC"}, nil
+		}
+		select {
+		case <-gates[tr.ID]:
+			return Result{Format: "FLAC"}, nil
+		case <-ctx.Done():
+			return Result{}, ctx.Err()
+		}
+	}
+	m := New(sink, resolve, download, nil, func() int { return 1 })
+	m.Submit([]string{"album"})
+	waitFor(t, "failed task stays ahead of the rest", func() bool {
+		s := m.Snapshot()
+		return s.Failed == 1 && s.Active == 1 && s.Waiting == 1 && fmt.Sprint(trackIDs(s)) == "[bad 2 3]"
+	})
+	var key string
+	for _, task := range m.Snapshot().Tasks {
+		if task.TrackID == "bad" {
+			key = task.Key
+		}
+	}
+	m.RetryTask(key)
+	waitFor(t, "retry queued at the end", func() bool {
+		s := m.Snapshot()
+		return s.Failed == 0 && s.Active == 1 && s.Waiting == 2 && fmt.Sprint(trackIDs(s)) == "[2 3 bad]"
+	})
+	s := m.Snapshot()
+	if s.Tasks[1].TrackID != "3" || s.Tasks[1].Position != 1 || s.Tasks[2].TrackID != "bad" || s.Tasks[2].Position != 2 {
+		t.Fatalf("waiting order = %s#%d, %s#%d", s.Tasks[1].TrackID, s.Tasks[1].Position, s.Tasks[2].TrackID, s.Tasks[2].Position)
+	}
+	close(gates["2"])
+	close(gates["3"])
+	waitFor(t, "all done", func() bool { return m.Snapshot().Done == 3 })
+}
+
+func trackIDs(s Snapshot) []string {
+	out := make([]string, 0, len(s.Tasks))
+	for _, task := range s.Tasks {
+		out = append(out, task.TrackID)
+	}
+	return out
 }
 
 // 2.5: очистка завершённых не трогает активные строки.

@@ -196,7 +196,7 @@ const task = (over) => Object.assign({
     active: 1, waiting: 1, review: 0, percent: 40, bytesDone: 10, bytesTotal: 100, workers: 3,
   });
     const rowOrder = registry['tasks'].children.map((c) => c.dataset.key).join(',');
-    check('активные, ожидание, завершённые', rowOrder === 'ord2,ord3,ord1', rowOrder);
+    check('DOM повторяет порядок снапшота', rowOrder === 'ord2,ord3,ord1', rowOrder);
 
   console.log('scenario: Enter ставит ссылку в очередь');
   registry['link'].value = 'https://music.yandex.ru/album/1/track/2';
