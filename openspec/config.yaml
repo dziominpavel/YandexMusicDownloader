@@ -7,6 +7,7 @@ context: |
   Продукт: токен из .env → вставил ссылку на трек → нажал скачать → файл с тегами в downloads/.
   UI-тексты приложения — русские. OpenSpec-артефакты (proposal, design, tasks, specs) — тоже русские,
   кроме normative keywords MUST/SHALL/MUST NOT и заголовков сценариев WHEN/THEN/AND.
+  Архивация change: дельту всегда синхронизировать в основные спеки перед архивом; вариант «без синхронизации» не предлагать (кроме sync-blocked с объяснением).
 
 rules:
   specs:
