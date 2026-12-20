@@ -11,12 +11,13 @@ type searchResponse struct {
 	Result struct {
 		Tracks struct {
 			Results []struct {
-				ID        any    `json:"id"`
-				Title     string `json:"title"`
-				Version   string `json:"version"`
-				Available bool   `json:"available"`
-				CoverURI  string `json:"coverUri"`
-				Artists   []struct {
+				ID         any    `json:"id"`
+				Title      string `json:"title"`
+				Version    string `json:"version"`
+				Available  bool   `json:"available"`
+				CoverURI   string `json:"coverUri"`
+				DurationMs int64  `json:"durationMs"`
+				Artists    []struct {
 					Name string `json:"name"`
 				} `json:"artists"`
 				Albums []struct {
@@ -60,11 +61,12 @@ func (c *Client) SearchTracks(ctx context.Context, query string) ([]*Track, erro
 			continue
 		}
 		t := &Track{
-			ID:        idString(r.ID),
-			Title:     r.Title,
-			Version:   r.Version,
-			Available: r.Available,
-			CoverURI:  r.CoverURI,
+			ID:         idString(r.ID),
+			Title:      r.Title,
+			Version:    r.Version,
+			Available:  r.Available,
+			CoverURI:   r.CoverURI,
+			DurationMs: r.DurationMs,
 		}
 		for _, a := range r.Artists {
 			if name := strings.TrimSpace(a.Name); name != "" {

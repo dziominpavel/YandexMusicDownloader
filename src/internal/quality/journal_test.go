@@ -94,89 +94,125 @@ func TestJournalCorruptIsEmpty(t *testing.T) {
 	}
 }
 
-func TestJournalDeclined(t *testing.T) {
+func TestJournalIgnored(t *testing.T) {
 	j := NewJournal("")
 	now := testTime()
 	path := `c:\music\a.mp3`
-	j.Decline(path, Declined{TrackID: "123", MatchedTitle: "Song", DeclinedAt: now})
-	if !j.IsDeclined(path, "123") {
-		t.Fatal("declined match must be remembered")
+	j.Ignore(path, Ignored{TrackID: "123", MatchedTitle: "Song", IgnoredAt: now})
+	if !j.IsIgnored(path, "123", 0) {
+		t.Fatal("ignored match must be remembered")
 	}
-	if j.IsDeclined(path, "456") {
-		t.Fatal("another candidate must not be declined")
+	if j.IsIgnored(path, "456", 0) {
+		t.Fatal("another candidate must not be ignored")
 	}
-	if !j.IsDeclined(path, "123") {
-		t.Fatal("decline must not expire")
+	if !j.IsIgnored(path, "123", 0) {
+		t.Fatal("ignore must not expire")
 	}
 
-	j.Decline(path, Declined{TrackID: "456", DeclinedAt: now.Add(time.Hour)})
-	if !j.IsDeclined(path, "123") || !j.IsDeclined(path, "456") {
-		t.Fatal("both rejected candidates must be kept")
+	j.Ignore(path, Ignored{TrackID: "456", IgnoredAt: now.Add(time.Hour)})
+	if !j.IsIgnored(path, "123", 0) || !j.IsIgnored(path, "456", 0) {
+		t.Fatal("both ignored candidates must be kept")
 	}
-	j.Decline(path, Declined{TrackID: "123", MatchedTitle: "Updated", DeclinedAt: now.Add(2 * time.Hour)})
-	list := j.DeclinedList()
+	j.Ignore(path, Ignored{TrackID: "123", MatchedTitle: "Updated", IgnoredAt: now.Add(2 * time.Hour)})
+	list := j.IgnoredList()
 	if len(list) != 2 {
-		t.Fatalf("want two rejections, got %+v", list)
+		t.Fatalf("want two ignores, got %+v", list)
 	}
 	if list[0].TrackID != "123" || list[0].MatchedTitle != "Updated" {
-		t.Fatalf("newest rejection must replace the old one: %+v", list)
+		t.Fatalf("newest ignore must replace the old one: %+v", list)
 	}
 
-	d, ok := j.Undecline(path, "123")
+	d, ok := j.Unignore(path, "123")
 	if !ok || d.TrackID != "123" || d.MatchedTitle != "Updated" {
-		t.Fatalf("undo must return the stored rejection: %+v ok=%v", d, ok)
+		t.Fatalf("undo must return the stored ignore: %+v ok=%v", d, ok)
 	}
-	if j.IsDeclined(path, "123") {
-		t.Fatal("undone rejection must be gone")
+	if j.IsIgnored(path, "123", 0) {
+		t.Fatal("undone ignore must be gone")
 	}
-	if !j.IsDeclined(path, "456") {
+	if !j.IsIgnored(path, "456", 0) {
 		t.Fatal("undo must not remove another candidate")
 	}
 }
 
-func TestJournalRejectionsSurvivePlusAndPrune(t *testing.T) {
+func TestJournalIgnoredDurationFingerprint(t *testing.T) {
+	path := `c:\music\a.mp3`
+	withDuration := func(d int64) *Journal {
+		j := NewJournal("")
+		j.Ignore(path, Ignored{TrackID: "42", DurationMs: d, IgnoredAt: testTime()})
+		return j
+	}
+
+	same := withDuration(164000)
+	if !same.IsIgnored(path, "42", 164000) {
+		t.Fatal("same id and duration must stay ignored")
+	}
+	if !same.IsIgnored(path, "42", 166000) || !same.IsIgnored(path, "42", 162000) {
+		t.Fatal("duration within ±3s must stay ignored")
+	}
+	if same.IsIgnored(path, "42", 190000) {
+		t.Fatal("another duration must no longer be ignored")
+	}
+	if same.IsIgnored(path, "43", 164000) {
+		t.Fatal("another id must not be ignored")
+	}
+
+	// Unknown current duration keeps the ID-only match.
+	if !same.IsIgnored(path, "42", 0) {
+		t.Fatal("unknown current duration must match by id")
+	}
+	// Legacy records without a stored duration match by id alone.
+	legacy := withDuration(0)
+	if !legacy.IsIgnored(path, "42", 190000) {
+		t.Fatal("legacy ignore without duration must match by id")
+	}
+}
+
+func TestJournalIgnoresSurvivePlusAndPrune(t *testing.T) {
 	j := NewJournal("")
 	path := `c:\music\a.mp3`
 	j.SetAccount(1, false)
-	j.Decline(path, Declined{TrackID: "42", DeclinedAt: testTime()})
+	j.Ignore(path, Ignored{TrackID: "42", IgnoredAt: testTime()})
 	if !j.SetAccount(1, true) {
 		t.Fatal("false→true Plus transition must reset entries")
 	}
-	if !j.IsDeclined(path, "42") {
-		t.Fatal("Plus transition must keep rejections")
+	if !j.IsIgnored(path, "42", 0) {
+		t.Fatal("Plus transition must keep ignores")
 	}
 	if !j.SetAccount(2, true) {
 		t.Fatal("changed uid must reset the journal")
 	}
-	if j.IsDeclined(path, "42") {
-		t.Fatal("changed uid must clear rejections")
+	if j.IsIgnored(path, "42", 0) {
+		t.Fatal("changed uid must clear ignores")
 	}
 
-	j.Decline(path, Declined{TrackID: "42", DeclinedAt: testTime()})
+	j.Ignore(path, Ignored{TrackID: "42", IgnoredAt: testTime()})
 	j.Prune(map[string]bool{}, map[string]bool{})
-	if j.IsDeclined(path, "42") {
-		t.Fatal("prune must drop rejections for missing local files")
+	if j.IsIgnored(path, "42", 0) {
+		t.Fatal("prune must drop ignores for missing local files")
 	}
 }
 
-func TestJournalDeclinedPersistence(t *testing.T) {
+func TestJournalIgnoredPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "flac-quality.json")
 	now := testTime()
 	j := NewJournal(path)
-	j.Decline(`c:\music\a.mp3`, Declined{
+	j.Ignore(`c:\music\a.mp3`, Ignored{
 		TrackID: "42", LocalLabel: "Artist - Song.mp3",
 		MatchedArtist: "Artist", MatchedTitle: "Song (Remix)",
-		DeclinedAt: now,
+		DurationMs: 164000, IgnoredAt: now,
 	})
 	j.Save()
 
 	loaded := NewJournal(path)
-	if !loaded.IsDeclined(`c:\music\a.mp3`, "42") {
-		t.Fatal("rejection must survive a reload")
+	if !loaded.IsIgnored(`c:\music\a.mp3`, "42", 164000) {
+		t.Fatal("ignore must survive a reload")
 	}
-	list := loaded.DeclinedList()
-	if len(list) != 1 || list[0].MatchedTitle != "Song (Remix)" {
-		t.Fatalf("rejection metadata lost: %+v", list)
+	if loaded.IsIgnored(`c:\music\a.mp3`, "42", 190000) {
+		t.Fatal("duration fingerprint must survive a reload")
+	}
+	list := loaded.IgnoredList()
+	if len(list) != 1 || list[0].MatchedTitle != "Song (Remix)" || list[0].DurationMs != 164000 {
+		t.Fatalf("ignore metadata lost: %+v", list)
 	}
 }
 
@@ -203,13 +239,13 @@ func TestJournalMigratesV1(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := NewJournal(path)
-	if !j.IsDeclined(`c:\music\a.mp3`, "42") {
+	if !j.IsIgnored(`c:\music\a.mp3`, "42", 0) {
 		t.Fatal("active v1 rejection must migrate")
 	}
-	if j.IsDeclined(`c:\music\old.mp3`, "7") {
+	if j.IsIgnored(`c:\music\old.mp3`, "7", 0) {
 		t.Fatal("expired v1 rejection must be dropped")
 	}
-	list := j.DeclinedList()
+	list := j.IgnoredList()
 	if len(list) != 1 || list[0].MatchedArtist != "Artist" || list[0].MatchedTitle != "Song" {
 		t.Fatalf("v1 metadata must migrate from the file entry: %+v", list)
 	}
@@ -217,8 +253,66 @@ func TestJournalMigratesV1(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(saved), `"version":2`) {
-		t.Fatalf("migrated journal must be written as v2: %s", saved)
+	if !strings.Contains(string(saved), `"version":3`) || !strings.Contains(string(saved), `"ignored"`) {
+		t.Fatalf("migrated journal must be written as v3 ignored: %s", saved)
+	}
+}
+
+func TestJournalMigratesV2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flac-quality.json")
+	raw := `{
+		"version": 2,
+		"account_uid": 42,
+		"has_plus": true,
+		"last_completed": "2026-11-03T18:00:00Z",
+		"next_check": "2026-11-10T18:00:00Z",
+		"entries": {
+			"file:c:\\music\\a.mp3": {
+				"status": "lossless",
+				"codec": "flac",
+				"match_source": "search",
+				"matched_track_id": "42",
+				"matched_artist": "Artist",
+				"matched_title": "Song",
+				"exact": true
+			}
+		},
+		"declined": {
+			"c:\\music\\a.mp3": [
+				{"track_id": "42", "local_label": "Artist — Song", "matched_artist": "Artist",
+				 "matched_title": "Song", "codec": "flac", "exact": true,
+				 "declined_at": "2026-11-02T10:00:00Z"}
+			]
+		}
+	}`
+	if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	j := NewJournal(path)
+	// Legacy v2 rejects have no duration and still match by ID.
+	if !j.IsIgnored(`c:\music\a.mp3`, "42", 190000) {
+		t.Fatal("v2 rejection must migrate as an ID-only ignore")
+	}
+	list := j.IgnoredList()
+	if len(list) != 1 || list[0].TrackID != "42" || list[0].LocalLabel != "Artist — Song" ||
+		list[0].MatchedArtist != "Artist" || list[0].DurationMs != 0 {
+		t.Fatalf("v2 ignore metadata lost: %+v", list)
+	}
+	if _, ok := j.Get("file:" + `c:\music\a.mp3`); !ok {
+		t.Fatal("v2 entries must survive migration")
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), `"version":3`) || !strings.Contains(string(saved), `"ignored"`) ||
+		strings.Contains(string(saved), `"declined"`) {
+		t.Fatalf("migrated journal must be written as v3: %s", saved)
+	}
+
+	// Reloading the migrated file must keep the ignore active.
+	if again := NewJournal(path); !again.IsIgnored(`c:\music\a.mp3`, "42", 0) {
+		t.Fatal("migrated ignore must survive a reload")
 	}
 }
 

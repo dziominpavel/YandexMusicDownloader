@@ -114,7 +114,7 @@ func (c *Checker) Check(ctx context.Context) (Result, error) {
 
 		if c.Journal != nil {
 			if je, ok := c.Journal.Get(key); ok && je.Status == StatusLossless &&
-				!c.Journal.IsDeclined(cand.Path, je.MatchedTrackID) {
+				!c.Journal.IsIgnored(cand.Path, je.MatchedTrackID, je.MatchedDurationMs) {
 				processed++
 				c.progress(i+1, len(candidates))
 				continue
@@ -210,11 +210,12 @@ func (c *Checker) searchCandidate(ctx context.Context, cand Candidate, now time.
 	}
 
 	type scored struct {
-		t     *downloader.Track
-		score library.CandidateScore
+		t        *downloader.Track
+		score    library.CandidateScore
+		mismatch bool
 	}
 	var list []scored
-	declined := 0
+	ignored := 0
 	for _, t := range tracks {
 		if t == nil || !t.Available {
 			continue
@@ -223,13 +224,16 @@ func (c *Checker) searchCandidate(ctx context.Context, cand Candidate, now time.
 		if !ok {
 			continue
 		}
-		if c.Journal != nil && c.Journal.IsDeclined(cand.Path, t.ID) {
-			declined++
+		if c.Journal != nil && c.Journal.IsIgnored(cand.Path, t.ID, t.DurationMs) {
+			ignored++
 			continue
 		}
-		list = append(list, scored{t: t, score: score})
+		list = append(list, scored{t: t, score: score, mismatch: DurationMismatch(cand.DurationMs, t.DurationMs)})
 	}
 	sort.SliceStable(list, func(i, j int) bool {
+		if list[i].mismatch != list[j].mismatch {
+			return !list[i].mismatch
+		}
 		if list[i].score.Exact != list[j].score.Exact {
 			return list[i].score.Exact
 		}
@@ -240,8 +244,8 @@ func (c *Checker) searchCandidate(ctx context.Context, cand Candidate, now time.
 	})
 	if len(list) == 0 {
 		ttl := NoLosslessTTL
-		if declined > 0 {
-			// The only candidates were rejected: keep looking for another
+		if ignored > 0 {
+			// The only candidates were ignored: keep looking for another
 			// version on the next auto-check instead of waiting a month.
 			ttl = AutoCheckInterval
 		}
@@ -308,6 +312,7 @@ func (c *Checker) searchEntry(now time.Time, t *downloader.Track, score library.
 		MatchedTrackID: t.ID, MatchedArtist: strings.Join(t.Artists, ", "),
 		MatchedTitle: t.FullTitle(), MatchedAlbum: t.Album, MatchedYear: t.Year,
 		Confidence: score.Percent, Exact: score.Exact,
+		MatchedDurationMs: t.DurationMs,
 	}
 }
 

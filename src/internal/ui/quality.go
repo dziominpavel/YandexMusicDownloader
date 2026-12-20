@@ -222,22 +222,23 @@ func (a *App) PendingFound() []quality.FoundItem {
 	return out
 }
 
-// RejectFound explicitly rejects a search match. The local MP3 is not
+// IgnoreFound explicitly ignores a search match. The local MP3 is not
 // touched: its lossless check entry is removed so the next check can look
-// for another version.
-func (a *App) RejectFound(item quality.FoundItem) ([]quality.FoundItem, error) {
+// for another version. The ignore stores the candidate's duration so a
+// changed version on the service is offered again.
+func (a *App) IgnoreFound(item quality.FoundItem) ([]quality.FoundItem, error) {
 	if a.qualityJournal == nil {
 		return nil, fmt.Errorf("журнал проверок недоступен")
 	}
 	if item.MatchSource != "search" {
-		return nil, fmt.Errorf("ID-совпадение нельзя отклонить")
+		return nil, fmt.Errorf("ID-совпадение нельзя игнорировать")
 	}
 	if strings.TrimSpace(item.Path) == "" || strings.TrimSpace(item.TrackID) == "" {
 		return nil, fmt.Errorf("не удалось определить совпадение")
 	}
 
 	// Keep qualityMu across validation and the journal update: starting a
-	// check would otherwise race with the rejection.
+	// check would otherwise race with the ignore.
 	a.qualityMu.Lock()
 	if a.checking {
 		a.qualityMu.Unlock()
@@ -254,15 +255,15 @@ func (a *App) RejectFound(item quality.FoundItem) ([]quality.FoundItem, error) {
 		a.qualityMu.Unlock()
 		return nil, fmt.Errorf("совпадение уже изменилось — обновите список")
 	}
-	d, ok := a.declineFound(item, time.Now())
+	d, ok := a.ignoreFound(item, time.Now())
 	if ok {
 		a.qualityJournal.Save()
 	}
 	a.qualityMu.Unlock()
 	if !ok {
-		return nil, fmt.Errorf("не удалось сохранить отклонение")
+		return nil, fmt.Errorf("не удалось сохранить игнорирование")
 	}
-	a.log(fmt.Sprintf("[reject] %s: %s — больше не предлагать", d.LocalLabel, declinedCandidate(d)), "info")
+	a.log(fmt.Sprintf("[ignore] %s: %s — больше не предлагать", d.LocalLabel, ignoredCandidate(d)), "info")
 
 	a.refreshPendingQuality()
 	remaining := a.PendingFound()
@@ -270,10 +271,10 @@ func (a *App) RejectFound(item quality.FoundItem) ([]quality.FoundItem, error) {
 	return remaining, nil
 }
 
-// UndoReject removes one rejection. When the stored metadata is complete,
+// UndoIgnore removes one ignore. When the stored metadata is complete,
 // the original lossless offer is restored immediately without a network
 // call; otherwise the next check will find it again.
-func (a *App) UndoReject(path, trackID string) ([]quality.FoundItem, error) {
+func (a *App) UndoIgnore(path, trackID string) ([]quality.FoundItem, error) {
 	if a.qualityJournal == nil {
 		return nil, fmt.Errorf("журнал проверок недоступен")
 	}
@@ -286,24 +287,25 @@ func (a *App) UndoReject(path, trackID string) ([]quality.FoundItem, error) {
 		a.qualityMu.Unlock()
 		return nil, fmt.Errorf("идёт проверка — дождитесь завершения")
 	}
-	d, ok := a.qualityJournal.Undecline(path, trackID)
+	d, ok := a.qualityJournal.Unignore(path, trackID)
 	if ok {
 		if d.MatchedArtist != "" || d.MatchedTitle != "" || d.Codec != "" {
 			a.qualityJournal.Put("file:"+path, quality.Entry{
-				Status: quality.StatusLossless, Codec: d.Codec, CheckedAt: d.DeclinedAt,
+				Status: quality.StatusLossless, Codec: d.Codec, CheckedAt: d.IgnoredAt,
 				MatchSource: "search", MatchedTrackID: d.TrackID,
 				MatchedArtist: d.MatchedArtist, MatchedTitle: d.MatchedTitle,
 				MatchedAlbum: d.MatchedAlbum, MatchedYear: d.MatchedYear,
 				Confidence: d.Confidence, Exact: d.Exact,
+				MatchedDurationMs: d.DurationMs,
 			})
 		}
 		a.qualityJournal.Save()
 	}
 	a.qualityMu.Unlock()
 	if !ok {
-		return nil, fmt.Errorf("отклонение не найдено")
+		return nil, fmt.Errorf("игнорирование не найдено")
 	}
-	a.log(fmt.Sprintf("[reject] %s: %s — возвращено", d.LocalLabel, declinedCandidate(d)), "info")
+	a.log(fmt.Sprintf("[ignore] %s: %s — возвращено", d.LocalLabel, ignoredCandidate(d)), "info")
 
 	a.refreshPendingQuality()
 	remaining := a.PendingFound()
@@ -311,11 +313,11 @@ func (a *App) UndoReject(path, trackID string) ([]quality.FoundItem, error) {
 	return remaining, nil
 }
 
-// declineFound stores one rejection and clears the file's lossless entry.
+// ignoreFound stores one ignore and clears the file's lossless entry.
 // The caller saves the journal.
-func (a *App) declineFound(it quality.FoundItem, now time.Time) (quality.Declined, bool) {
+func (a *App) ignoreFound(it quality.FoundItem, now time.Time) (quality.Ignored, bool) {
 	if a.qualityJournal == nil || it.MatchSource != "search" || strings.TrimSpace(it.TrackID) == "" {
-		return quality.Declined{}, false
+		return quality.Ignored{}, false
 	}
 	local := strings.TrimSpace(it.Label)
 	if local == "" {
@@ -324,25 +326,28 @@ func (a *App) declineFound(it quality.FoundItem, now time.Time) (quality.Decline
 	if local == "" {
 		local = it.Path
 	}
-	d := quality.Declined{
+	d := quality.Ignored{
 		TrackID: it.TrackID, LocalLabel: local,
 		MatchedArtist: it.MatchedArtist, MatchedTitle: it.MatchedTitle,
 		MatchedAlbum: it.Album, MatchedYear: it.Year,
 		Confidence: it.Confidence, Exact: it.Selected,
-		Codec: it.Codec, DeclinedAt: now,
+		Codec: it.Codec, DurationMs: it.MatchedDurationMs, IgnoredAt: now,
 	}
 	if je, ok := a.qualityJournal.Get("file:" + it.Path); ok {
 		d.Exact = je.Exact
 		if d.Codec == "" {
 			d.Codec = je.Codec
 		}
+		if d.DurationMs == 0 {
+			d.DurationMs = je.MatchedDurationMs
+		}
 	}
-	a.qualityJournal.Decline(it.Path, d)
+	a.qualityJournal.Ignore(it.Path, d)
 	a.qualityJournal.Forget("file:" + it.Path)
 	return d, true
 }
 
-func declinedCandidate(d quality.Declined) string {
+func ignoredCandidate(d quality.Ignored) string {
 	label := strings.TrimSpace(strings.TrimSpace(d.MatchedArtist) + " — " + strings.TrimSpace(d.MatchedTitle))
 	if label == "" || label == "—" {
 		return d.TrackID
@@ -372,25 +377,25 @@ func (a *App) DownloadFound(items []quality.FoundItem) error {
 	}
 	a.ensureQueue().SubmitTasks("Обновление FLAC", fmt.Sprintf("[flac] обновление: %d треков", len(items)), "upgrade", entries)
 
-	// Unchecked search matches are explicit rejections; unchecked ID
+	// Unchecked search matches are explicit ignores; unchecked ID
 	// matches stay pending for the next time.
 	selected := map[string]bool{}
 	for _, it := range items {
 		selected[it.Path] = true
 	}
-	var declined []quality.FoundItem
+	var ignored []quality.FoundItem
 	a.qualityMu.Lock()
 	for _, it := range a.found {
 		if !selected[it.Path] && it.MatchSource == "search" && it.TrackID != "" {
-			declined = append(declined, it)
+			ignored = append(ignored, it)
 		}
 	}
 	a.qualityMu.Unlock()
 	if a.qualityJournal != nil {
 		now := time.Now()
-		for _, it := range declined {
-			if d, ok := a.declineFound(it, now); ok {
-				a.log(fmt.Sprintf("[reject] %s: %s — больше не предлагать", d.LocalLabel, declinedCandidate(d)), "info")
+		for _, it := range ignored {
+			if d, ok := a.ignoreFound(it, now); ok {
+				a.log(fmt.Sprintf("[ignore] %s: %s — больше не предлагать", d.LocalLabel, ignoredCandidate(d)), "info")
 			}
 		}
 		a.qualityJournal.Save()

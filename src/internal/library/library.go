@@ -21,8 +21,9 @@ import (
 )
 
 // cacheVersion marks the on-disk schema; an unknown version is ignored
-// and the index is rebuilt from scratch. Version 2 adds TrackID/SourceURL.
-const cacheVersion = 2
+// and the index is rebuilt from scratch. Version 2 adds TrackID/SourceURL,
+// version 3 adds the audio duration.
+const cacheVersion = 3
 
 // Entry is one indexed audio file.
 type Entry struct {
@@ -40,6 +41,8 @@ type Entry struct {
 	// participate in duplicate matching.
 	TrackID   string `json:"track_id,omitempty"`
 	SourceURL string `json:"source_url,omitempty"`
+	// DurationMs is the audio stream duration; 0 when unreadable.
+	DurationMs int64 `json:"duration_ms,omitempty"`
 }
 
 type cacheDoc struct {
@@ -284,6 +287,7 @@ func readEntry(path string, fm fileMeta) Entry {
 	e.Matchable = e.TitleKey != ""
 	e.TrackID = tags.TrackID
 	e.SourceURL = tags.SourceURL
+	e.DurationMs = tags.DurationMs
 	return e
 }
 

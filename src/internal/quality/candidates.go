@@ -12,11 +12,12 @@ import (
 
 // Candidate is one local MP3 the checker may probe or search for.
 type Candidate struct {
-	Path      string
-	TrackID   string
-	SourceURL string
-	Artists   []string
-	Title     string
+	Path       string
+	TrackID    string
+	SourceURL  string
+	Artists    []string
+	Title      string
+	DurationMs int64
 }
 
 // Candidates filters an index snapshot down to MP3 files. Files with a
@@ -29,10 +30,11 @@ func Candidates(entries []library.Entry) []Candidate {
 			continue
 		}
 		c := Candidate{
-			Path:      e.Path,
-			TrackID:   e.TrackID,
-			SourceURL: e.SourceURL,
-			Title:     e.Title,
+			Path:       e.Path,
+			TrackID:    e.TrackID,
+			SourceURL:  e.SourceURL,
+			Title:      e.Title,
+			DurationMs: e.DurationMs,
 		}
 		if artists := strings.TrimSpace(e.Artists); artists != "" {
 			for _, a := range strings.Split(artists, ", ") {

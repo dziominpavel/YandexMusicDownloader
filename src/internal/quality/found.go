@@ -48,8 +48,12 @@ type FoundItem struct {
 	Album         string `json:"album,omitempty"`
 	Year          string `json:"year,omitempty"`
 	Confidence    int    `json:"confidence,omitempty"`
-	Selected      bool   `json:"selected"`
-	AlreadyFlac   string `json:"alreadyFlac,omitempty"`
+	// LocalDurationMs and MatchedDurationMs are shown in the found window;
+	// a mismatch above DurationTolerance unselects a search match.
+	LocalDurationMs   int64  `json:"localDurationMs,omitempty"`
+	MatchedDurationMs int64  `json:"matchedDurationMs,omitempty"`
+	Selected          bool   `json:"selected"`
+	AlreadyFlac       string `json:"alreadyFlac,omitempty"`
 }
 
 // Pending rebuilds the list of upgrade offers from the index and the
@@ -76,9 +80,9 @@ func Pending(entries []library.Entry, j *Journal, now time.Time, opts FormatOpti
 		if j != nil {
 			je, has = j.Get(key)
 		}
-		// A rejected search match must stay hidden even when a FLAC with
+		// An ignored search match must stay hidden even when a FLAC with
 		// the same Yandex ID already exists in the collection.
-		if has && j != nil && j.IsDeclined(e.Path, je.MatchedTrackID) {
+		if has && j != nil && j.IsIgnored(e.Path, je.MatchedTrackID, je.MatchedDurationMs) {
 			continue
 		}
 
@@ -102,6 +106,9 @@ func Pending(entries []library.Entry, j *Journal, now time.Time, opts FormatOpti
 				item.Album = je.MatchedAlbum
 				item.Year = je.MatchedYear
 				item.Confidence = je.Confidence
+				item.MatchedDurationMs = je.MatchedDurationMs
+				item.Selected = item.MatchSource == "id" ||
+					(je.Exact && !DurationMismatch(e.DurationMs, je.MatchedDurationMs))
 			}
 			out = append(out, item)
 			continue
@@ -130,10 +137,12 @@ func Pending(entries []library.Entry, j *Journal, now time.Time, opts FormatOpti
 		item.Album = je.MatchedAlbum
 		item.Year = je.MatchedYear
 		item.Confidence = je.Confidence
+		item.MatchedDurationMs = je.MatchedDurationMs
 		if item.Confidence == 0 && item.MatchSource == "id" {
 			item.Confidence = 100
 		}
-		item.Selected = item.MatchSource == "id" || je.Exact
+		item.Selected = item.MatchSource == "id" ||
+			(je.Exact && !DurationMismatch(e.DurationMs, je.MatchedDurationMs))
 		out = append(out, item)
 	}
 
@@ -143,12 +152,13 @@ func Pending(entries []library.Entry, j *Journal, now time.Time, opts FormatOpti
 
 func baseItem(e library.Entry, opts FormatOptions) FoundItem {
 	return FoundItem{
-		Key:           e.Path,
-		Path:          e.Path,
-		FileName:      filepath.Base(e.Path),
-		Label:         localLabel(e),
-		CurrentFormat: "MP3",
-		FoundFormat:   opts.FoundFormat("flac"),
+		Key:             e.Path,
+		Path:            e.Path,
+		FileName:        filepath.Base(e.Path),
+		Label:           localLabel(e),
+		CurrentFormat:   "MP3",
+		FoundFormat:     opts.FoundFormat("flac"),
+		LocalDurationMs: e.DurationMs,
 	}
 }
 

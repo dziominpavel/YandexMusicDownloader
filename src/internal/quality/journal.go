@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const journalVersion = 2
+const journalVersion = 3
 
 // Check statuses stored per track (or per local file for search matches).
 const (
@@ -34,26 +34,45 @@ const (
 	RetryAfterError   = 24 * time.Hour
 )
 
+// DurationTolerance is the largest difference between the local file and
+// the service track treated as the same recording.
+const DurationTolerance = 3 * time.Second
+
+// DurationMismatch reports whether two known durations differ by more than
+// DurationTolerance. An unknown duration (<= 0) never mismatches.
+func DurationMismatch(aMs, bMs int64) bool {
+	if aMs <= 0 || bMs <= 0 {
+		return false
+	}
+	diff := aMs - bMs
+	if diff < 0 {
+		diff = -diff
+	}
+	return time.Duration(diff)*time.Millisecond > DurationTolerance
+}
+
 // Entry is one probe result. For files with a Yandex ID the map key is
 // that ID; for search matches it is "file:" + local path.
 type Entry struct {
-	Status         string    `json:"status"`
-	Codec          string    `json:"codec,omitempty"`
-	CheckedAt      time.Time `json:"checked_at,omitempty"`
-	NextCheck      time.Time `json:"next_check,omitempty"`
-	MatchSource    string    `json:"match_source,omitempty"`
-	MatchedTrackID string    `json:"matched_track_id,omitempty"`
-	MatchedArtist  string    `json:"matched_artist,omitempty"`
-	MatchedTitle   string    `json:"matched_title,omitempty"`
-	MatchedAlbum   string    `json:"matched_album,omitempty"`
-	MatchedYear    string    `json:"matched_year,omitempty"`
-	Confidence     int       `json:"confidence,omitempty"`
-	Exact          bool      `json:"exact,omitempty"`
+	Status            string    `json:"status"`
+	Codec             string    `json:"codec,omitempty"`
+	CheckedAt         time.Time `json:"checked_at,omitempty"`
+	NextCheck         time.Time `json:"next_check,omitempty"`
+	MatchSource       string    `json:"match_source,omitempty"`
+	MatchedTrackID    string    `json:"matched_track_id,omitempty"`
+	MatchedArtist     string    `json:"matched_artist,omitempty"`
+	MatchedTitle      string    `json:"matched_title,omitempty"`
+	MatchedAlbum      string    `json:"matched_album,omitempty"`
+	MatchedYear       string    `json:"matched_year,omitempty"`
+	Confidence        int       `json:"confidence,omitempty"`
+	Exact             bool      `json:"exact,omitempty"`
+	MatchedDurationMs int64     `json:"matched_duration_ms,omitempty"`
 }
 
-// Declined remembers a search match the user explicitly rejected. Multiple
-// candidates are kept per local file; a rejection never expires by itself.
-type Declined struct {
+// Ignored remembers a search match the user explicitly ignored. Multiple
+// candidates are kept per local file; an ignore never expires by itself
+// and stops applying when the service candidate's duration changes.
+type Ignored struct {
 	TrackID       string    `json:"track_id"`
 	LocalLabel    string    `json:"local_label,omitempty"`
 	MatchedArtist string    `json:"matched_artist,omitempty"`
@@ -63,22 +82,24 @@ type Declined struct {
 	Confidence    int       `json:"confidence,omitempty"`
 	Exact         bool      `json:"exact,omitempty"`
 	Codec         string    `json:"codec,omitempty"`
-	DeclinedAt    time.Time `json:"declined_at,omitempty"`
+	DurationMs    int64     `json:"duration_ms,omitempty"`
+	IgnoredAt     time.Time `json:"ignored_at,omitempty"`
 }
 
-// DeclinedItem is the settings-window view of one rejected match.
-type DeclinedItem struct {
-	Path           string    `json:"path"`
-	FileName       string    `json:"fileName"`
-	LocalLabel     string    `json:"localLabel"`
-	TrackID        string    `json:"trackId"`
-	MatchedArtist  string    `json:"matchedArtist,omitempty"`
-	MatchedTitle   string    `json:"matchedTitle,omitempty"`
-	Album          string    `json:"album,omitempty"`
-	Year           string    `json:"year,omitempty"`
-	Confidence     int       `json:"confidence,omitempty"`
-	DeclinedAt     time.Time `json:"declinedAt"`
-	DeclinedAtText string    `json:"declinedAtText"`
+// IgnoredItem is the settings-window view of one ignored match.
+type IgnoredItem struct {
+	Path          string    `json:"path"`
+	FileName      string    `json:"fileName"`
+	LocalLabel    string    `json:"localLabel"`
+	TrackID       string    `json:"trackId"`
+	MatchedArtist string    `json:"matchedArtist,omitempty"`
+	MatchedTitle  string    `json:"matchedTitle,omitempty"`
+	Album         string    `json:"album,omitempty"`
+	Year          string    `json:"year,omitempty"`
+	Confidence    int       `json:"confidence,omitempty"`
+	DurationMs    int64     `json:"durationMs,omitempty"`
+	IgnoredAt     time.Time `json:"ignoredAt"`
+	IgnoredAtText string    `json:"ignoredAtText"`
 }
 
 // LastResult is shown by the main window and settings.
@@ -97,15 +118,15 @@ type Status struct {
 }
 
 type journalDoc struct {
-	Version       int                   `json:"version"`
-	AccountUID    int64                 `json:"account_uid,omitempty"`
-	HasPlus       bool                  `json:"has_plus,omitempty"`
-	LastAttempt   time.Time             `json:"last_attempt,omitempty"`
-	LastCompleted time.Time             `json:"last_completed,omitempty"`
-	LastResult    LastResult            `json:"last_result"`
-	NextCheck     time.Time             `json:"next_check,omitempty"`
-	Entries       map[string]Entry      `json:"entries"`
-	Declined      map[string][]Declined `json:"declined"`
+	Version       int                  `json:"version"`
+	AccountUID    int64                `json:"account_uid,omitempty"`
+	HasPlus       bool                 `json:"has_plus,omitempty"`
+	LastAttempt   time.Time            `json:"last_attempt,omitempty"`
+	LastCompleted time.Time            `json:"last_completed,omitempty"`
+	LastResult    LastResult           `json:"last_result"`
+	NextCheck     time.Time            `json:"next_check,omitempty"`
+	Entries       map[string]Entry     `json:"entries"`
+	Ignored       map[string][]Ignored `json:"ignored"`
 }
 
 type declinedV1 struct {
@@ -125,6 +146,31 @@ type journalDocV1 struct {
 	Declined      map[string]declinedV1 `json:"declined"`
 }
 
+type declinedV2 struct {
+	TrackID       string    `json:"track_id"`
+	LocalLabel    string    `json:"local_label,omitempty"`
+	MatchedArtist string    `json:"matched_artist,omitempty"`
+	MatchedTitle  string    `json:"matched_title,omitempty"`
+	MatchedAlbum  string    `json:"matched_album,omitempty"`
+	MatchedYear   string    `json:"matched_year,omitempty"`
+	Confidence    int       `json:"confidence,omitempty"`
+	Exact         bool      `json:"exact,omitempty"`
+	Codec         string    `json:"codec,omitempty"`
+	DeclinedAt    time.Time `json:"declined_at,omitempty"`
+}
+
+type journalDocV2 struct {
+	Version       int                     `json:"version"`
+	AccountUID    int64                   `json:"account_uid,omitempty"`
+	HasPlus       bool                    `json:"has_plus,omitempty"`
+	LastAttempt   time.Time               `json:"last_attempt,omitempty"`
+	LastCompleted time.Time               `json:"last_completed,omitempty"`
+	LastResult    LastResult              `json:"last_result"`
+	NextCheck     time.Time               `json:"next_check,omitempty"`
+	Entries       map[string]Entry        `json:"entries"`
+	Declined      map[string][]declinedV2 `json:"declined"`
+}
+
 // Journal is a thread-safe, atomically persisted check cache.
 type Journal struct {
 	path string
@@ -142,9 +188,9 @@ func NewJournal(path string) *Journal {
 
 func emptyDoc() journalDoc {
 	return journalDoc{
-		Version:  journalVersion,
-		Entries:  map[string]Entry{},
-		Declined: map[string][]Declined{},
+		Version: journalVersion,
+		Entries: map[string]Entry{},
+		Ignored: map[string][]Ignored{},
 	}
 }
 
@@ -169,6 +215,15 @@ func (j *Journal) load() {
 			return
 		}
 		j.doc = normalizeDoc(doc)
+	case 2:
+		var old journalDocV2
+		if err := json.Unmarshal(raw, &old); err != nil {
+			return
+		}
+		j.doc = migrateV2(old)
+		// Persist the migration right away so a crash before the first
+		// check does not repeat it (and does not lose the migrated list).
+		j.Save()
 	case 1:
 		var old journalDocV1
 		if err := json.Unmarshal(raw, &old); err != nil {
@@ -186,13 +241,52 @@ func normalizeDoc(doc journalDoc) journalDoc {
 	if doc.Entries == nil {
 		doc.Entries = map[string]Entry{}
 	}
-	if doc.Declined == nil {
-		doc.Declined = map[string][]Declined{}
+	if doc.Ignored == nil {
+		doc.Ignored = map[string][]Ignored{}
 	}
 	return doc
 }
 
-// migrateV1 converts the one-rejection-per-path journal into the v2 list.
+// migrateV2 converts the v2 declined list into the v3 ignored list.
+// Rejections keep working by track ID (duration stays empty).
+func migrateV2(old journalDocV2) journalDoc {
+	doc := journalDoc{
+		Version:       journalVersion,
+		AccountUID:    old.AccountUID,
+		HasPlus:       old.HasPlus,
+		LastAttempt:   old.LastAttempt,
+		LastCompleted: old.LastCompleted,
+		LastResult:    old.LastResult,
+		NextCheck:     old.NextCheck,
+		Entries:       old.Entries,
+		Ignored:       map[string][]Ignored{},
+	}
+	if doc.Entries == nil {
+		doc.Entries = map[string]Entry{}
+	}
+	for path, list := range old.Declined {
+		for _, d := range list {
+			if d.TrackID == "" {
+				continue
+			}
+			doc.Ignored[path] = append(doc.Ignored[path], Ignored{
+				TrackID:       d.TrackID,
+				LocalLabel:    d.LocalLabel,
+				MatchedArtist: d.MatchedArtist,
+				MatchedTitle:  d.MatchedTitle,
+				MatchedAlbum:  d.MatchedAlbum,
+				MatchedYear:   d.MatchedYear,
+				Confidence:    d.Confidence,
+				Exact:         d.Exact,
+				Codec:         d.Codec,
+				IgnoredAt:     d.DeclinedAt,
+			})
+		}
+	}
+	return doc
+}
+
+// migrateV1 converts the one-rejection-per-path journal into the v3 list.
 // Expired rejections are dropped: v1 treated them as forgotten. Metadata
 // is copied from the matching "file:" entry when it is still present.
 func migrateV1(old journalDocV1) journalDoc {
@@ -206,7 +300,7 @@ func migrateV1(old journalDocV1) journalDoc {
 		LastResult:    old.LastResult,
 		NextCheck:     old.NextCheck,
 		Entries:       old.Entries,
-		Declined:      map[string][]Declined{},
+		Ignored:       map[string][]Ignored{},
 	}
 	if doc.Entries == nil {
 		doc.Entries = map[string]Entry{}
@@ -218,13 +312,13 @@ func migrateV1(old journalDocV1) journalDoc {
 		if !d.Until.IsZero() && !now.Before(d.Until) {
 			continue
 		}
-		rec := Declined{
+		rec := Ignored{
 			TrackID:    d.TrackID,
 			LocalLabel: filepath.Base(path),
-			DeclinedAt: now,
+			IgnoredAt:  now,
 		}
 		if !d.Until.IsZero() {
-			rec.DeclinedAt = d.Until.Add(-DeclinedTTL)
+			rec.IgnoredAt = d.Until.Add(-DeclinedTTL)
 		}
 		if e, ok := doc.Entries["file:"+path]; ok {
 			rec.MatchedArtist = e.MatchedArtist
@@ -234,8 +328,9 @@ func migrateV1(old journalDocV1) journalDoc {
 			rec.Confidence = e.Confidence
 			rec.Exact = e.Exact
 			rec.Codec = e.Codec
+			rec.DurationMs = e.MatchedDurationMs
 		}
-		doc.Declined[path] = append(doc.Declined[path], rec)
+		doc.Ignored[path] = append(doc.Ignored[path], rec)
 	}
 	return doc
 }
@@ -358,90 +453,96 @@ func (j *Journal) Status() Status {
 	}
 }
 
-// Decline remembers a rejected search match for a local file. Rejecting
+// Ignore remembers an ignored search match for a local file. Ignoring
 // the same candidate again replaces its metadata; another candidate is
 // appended.
-func (j *Journal) Decline(path string, d Declined) {
+func (j *Journal) Ignore(path string, d Ignored) {
 	if path == "" || d.TrackID == "" {
 		return
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if j.doc.Declined == nil {
-		j.doc.Declined = map[string][]Declined{}
+	if j.doc.Ignored == nil {
+		j.doc.Ignored = map[string][]Ignored{}
 	}
-	if d.DeclinedAt.IsZero() {
-		d.DeclinedAt = time.Now()
+	if d.IgnoredAt.IsZero() {
+		d.IgnoredAt = time.Now()
 	}
-	list := j.doc.Declined[path]
+	list := j.doc.Ignored[path]
 	for i := range list {
 		if list[i].TrackID == d.TrackID {
 			list[i] = d
-			j.doc.Declined[path] = list
+			j.doc.Ignored[path] = list
 			return
 		}
 	}
-	j.doc.Declined[path] = append(list, d)
+	j.doc.Ignored[path] = append(list, d)
 }
 
-// IsDeclined reports whether this exact local file + candidate was rejected.
-// Rejections have no automatic expiry.
-func (j *Journal) IsDeclined(path, trackID string) bool {
+// IsIgnored reports whether this local file + candidate is ignored. The
+// candidate matches by track ID while its duration agrees with the stored
+// fingerprint; a legacy record without a duration matches by ID alone.
+func (j *Journal) IsIgnored(path, trackID string, durationMs int64) bool {
 	if path == "" || trackID == "" {
 		return false
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	for _, d := range j.doc.Declined[path] {
-		if d.TrackID == trackID {
-			return true
+	for _, d := range j.doc.Ignored[path] {
+		if d.TrackID != trackID {
+			continue
 		}
+		if DurationMismatch(d.DurationMs, durationMs) {
+			continue
+		}
+		return true
 	}
 	return false
 }
 
-// Undecline removes one rejection and returns its stored metadata.
-func (j *Journal) Undecline(path, trackID string) (Declined, bool) {
+// Unignore removes one ignore and returns its stored metadata.
+func (j *Journal) Unignore(path, trackID string) (Ignored, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	list := j.doc.Declined[path]
+	list := j.doc.Ignored[path]
 	for i, d := range list {
 		if d.TrackID != trackID {
 			continue
 		}
 		if len(list) == 1 {
-			delete(j.doc.Declined, path)
+			delete(j.doc.Ignored, path)
 		} else {
-			j.doc.Declined[path] = append(list[:i], list[i+1:]...)
+			j.doc.Ignored[path] = append(list[:i], list[i+1:]...)
 		}
 		return d, true
 	}
-	return Declined{}, false
+	return Ignored{}, false
 }
 
-// DeclinedList returns every rejection sorted by newest first.
-func (j *Journal) DeclinedList() []DeclinedItem {
+// IgnoredList returns every ignored match sorted by newest first.
+func (j *Journal) IgnoredList() []IgnoredItem {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	out := make([]DeclinedItem, 0)
-	for path, list := range j.doc.Declined {
+	out := make([]IgnoredItem, 0)
+	for path, list := range j.doc.Ignored {
 		for _, d := range list {
 			label := d.LocalLabel
 			if label == "" {
 				label = filepath.Base(path)
 			}
-			out = append(out, DeclinedItem{
+			out = append(out, IgnoredItem{
 				Path: path, FileName: filepath.Base(path), LocalLabel: label,
 				TrackID: d.TrackID, MatchedArtist: d.MatchedArtist,
 				MatchedTitle: d.MatchedTitle, Album: d.MatchedAlbum,
 				Year: d.MatchedYear, Confidence: d.Confidence,
-				DeclinedAt: d.DeclinedAt, DeclinedAtText: declinedAtText(d.DeclinedAt),
+				DurationMs: d.DurationMs,
+				IgnoredAt:  d.IgnoredAt, IgnoredAtText: ignoredAtText(d.IgnoredAt),
 			})
 		}
 	}
 	sort.Slice(out, func(i, k int) bool {
-		if !out[i].DeclinedAt.Equal(out[k].DeclinedAt) {
-			return out[i].DeclinedAt.After(out[k].DeclinedAt)
+		if !out[i].IgnoredAt.Equal(out[k].IgnoredAt) {
+			return out[i].IgnoredAt.After(out[k].IgnoredAt)
 		}
 		if out[i].Path != out[k].Path {
 			return out[i].Path < out[k].Path
@@ -451,14 +552,14 @@ func (j *Journal) DeclinedList() []DeclinedItem {
 	return out
 }
 
-func declinedAtText(t time.Time) string {
+func ignoredAtText(t time.Time) string {
 	if t.IsZero() {
 		return "дата неизвестна"
 	}
 	return t.Format("02.01.2006 15:04")
 }
 
-// Forget drops one check entry, e.g. "file:"+path after a rejection.
+// Forget drops one check entry, e.g. "file:"+path after an ignore.
 func (j *Journal) Forget(key string) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -467,7 +568,7 @@ func (j *Journal) Forget(key string) {
 
 // Prune drops entries for tracks/files that are no longer in the index.
 // existingKeys contains track IDs and "file:"+path keys; existingPaths
-// contains local paths used by Declined.
+// contains local paths used by Ignored.
 func (j *Journal) Prune(existingKeys, existingPaths map[string]bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -476,9 +577,9 @@ func (j *Journal) Prune(existingKeys, existingPaths map[string]bool) {
 			delete(j.doc.Entries, k)
 		}
 	}
-	for p := range j.doc.Declined {
+	for p := range j.doc.Ignored {
 		if !existingPaths[p] {
-			delete(j.doc.Declined, p)
+			delete(j.doc.Ignored, p)
 		}
 	}
 }

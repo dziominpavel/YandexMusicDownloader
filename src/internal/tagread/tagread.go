@@ -26,23 +26,39 @@ var trackIDPattern = regexp.MustCompile(`(?i)(?:album/\d+/)?track/(\d+)`)
 
 // Tags is everything the index and upgrader need from a file's tags.
 type Tags struct {
-	Artists   []string
-	Title     string
-	TrackID   string
-	SourceURL string
+	Artists    []string
+	Title      string
+	TrackID    string
+	SourceURL  string
+	DurationMs int64
 }
 
-// Read extracts tags by extension. Any failure yields an empty result.
+// Read extracts tags and audio duration by extension. Any failure yields
+// an empty result (DurationMs = 0 when the duration is unreadable).
 func Read(path, ext string) Tags {
+	var out Tags
 	switch ext {
 	case ".mp3":
-		return readMP3Tags(path)
+		out = readMP3Tags(path)
+		out.DurationMs = readDurationMs(path)
 	case ".flac":
-		return readFLACTags(path)
+		out = readFLACTags(path)
+		out.DurationMs = readDurationMs(path)
 	case ".m4a":
 		return readM4ATags(path)
 	}
-	return Tags{}
+	return out
+}
+
+// readDurationMs reads the stream duration through mtag. The average
+// style bounds MPEG frame scanning so a collection scan stays cheap.
+func readDurationMs(path string) int64 {
+	f, err := mtag.Open(path, mtag.WithAudioPropertiesStyle(mtag.AudioPropertiesAverage))
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = f.Close() }()
+	return f.AudioProperties().Duration.Milliseconds()
 }
 
 // TrackIDOf returns the Yandex track id stored in a file's tags, or "".
@@ -177,6 +193,7 @@ func readM4ATags(path string) Tags {
 	if out.TrackID == "" {
 		out.TrackID = normalizeTrackID(out.SourceURL)
 	}
+	out.DurationMs = f.AudioProperties().Duration.Milliseconds()
 	return out
 }
 

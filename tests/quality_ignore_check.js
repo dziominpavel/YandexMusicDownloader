@@ -1,4 +1,4 @@
-// Стенд для кнопки «Не тот трек» в окне найденного FLAC.
+// Стенд для кнопки «Игнорировать» и строк длительности в окне найденного FLAC.
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -108,11 +108,24 @@ function check(name, cond, extra) {
   }
 }
 const tick = () => new Promise((r) => setImmediate(r));
+const mainTexts = (row) => row.children[0].children[1].children.map((c) => c.textContent);
 
 const searchItem = {
   key: 'C:/Music/a.mp3', path: 'C:/Music/a.mp3', fileName: 'a.mp3',
   label: 'Artist - Song', matchSource: 'search', trackId: '42',
   matchedArtist: 'Artist', matchedTitle: 'Song (Remix)', selected: false,
+};
+const durationItem = {
+  key: 'C:/Music/d.mp3', path: 'C:/Music/d.mp3', fileName: 'd.mp3',
+  label: 'SLAVA SKRIPKA - Бобр', matchSource: 'search', trackId: '130341040',
+  matchedArtist: 'SLAVA SKRIPKA', matchedTitle: 'Бобр', album: 'Бобр', year: '2024',
+  confidence: 100, selected: false, localDurationMs: 164000, matchedDurationMs: 250000,
+};
+const closeDurationItem = {
+  key: 'C:/Music/e.mp3', path: 'C:/Music/e.mp3', fileName: 'e.mp3',
+  label: 'Artist - Close', matchSource: 'search', trackId: '44',
+  matchedArtist: 'Artist', matchedTitle: 'Close', confidence: 100,
+  selected: true, localDurationMs: 164000, matchedDurationMs: 165000,
 };
 const idItem = {
   key: 'C:/Music/b.mp3', path: 'C:/Music/b.mp3', fileName: 'b.mp3',
@@ -125,33 +138,57 @@ const alreadyFlacItem = {
 };
 
 (async () => {
-  console.log('scenario: reject action visibility');
+  console.log('scenario: ignore action visibility');
   api.renderQuality([searchItem, idItem, alreadyFlacItem]);
   api.openQuality();
   const rows = registry['qualityList'].children;
   check('три строки отрисованы', rows.length === 3, String(rows.length));
   check('поисковая строка имеет кнопку', rows[0].children.length === 2 &&
-    rows[0].children[1].textContent === 'Не тот трек');
+    rows[0].children[1].textContent === 'Игнорировать');
   check('ID-строка без кнопки', rows[1].children.length === 1);
   check('alreadyFlac-строка без кнопки', rows[2].children.length === 1);
 
-  console.log('scenario: reject removes the row');
+  console.log('scenario: duration lines');
+  api.renderQuality([durationItem, closeDurationItem]);
+  api.openQuality();
+  const durRows = registry['qualityList'].children;
+  const mismatchLines = mainTexts(durRows[0]);
+  check('несовпадение длины показано', mismatchLines.some((t) =>
+    t === 'Длина не совпадает: 2:44 → 4:10'), mismatchLines.join(' | '));
+  const durLine = durRows[0].children[0].children[1].children.find((c) =>
+    c.className.includes('qmismatch'));
+  check('строка несовпадения подсвечена', !!durLine);
+  const closeLines = mainTexts(durRows[1]);
+  check('совпадающие длины показаны', closeLines.some((t) => t === 'Длина: 2:44 → 2:45'),
+    closeLines.join(' | '));
+
+  api.renderQuality([{
+    key: 'h', path: 'h', fileName: 'h.mp3', label: 'Long', matchSource: 'search',
+    trackId: '45', selected: false, localDurationMs: 3723000, matchedDurationMs: 3723000,
+  }]);
+  api.openQuality();
+  check('формат с часами', mainTexts(registry['qualityList'].children[0])
+    .some((t) => t === 'Длина: 1:02:03 → 1:02:03'));
+
+  console.log('scenario: ignore removes the row');
+  api.renderQuality([searchItem, idItem, alreadyFlacItem]);
+  api.openQuality();
   const calls = [];
-  window.go.ui.App.RejectFound = async (item) => {
+  window.go.ui.App.IgnoreFound = async (item) => {
     calls.push(item);
     return [idItem];
   };
   window.go.ui.App.GetSettings = async () => ({
-    QualityRejected: [{
+    QualityIgnored: [{
       path: 'C:/Music/a.mp3', fileName: 'a.mp3', localLabel: 'Artist - Song',
       trackId: '42', matchedArtist: 'Artist', matchedTitle: 'Song (Remix)',
-      declinedAtText: '04.11.2026 00:00',
+      durationMs: 190000, ignoredAtText: '04.11.2026 00:00',
     }],
   });
-  await rows[0].children[1].onclick({ preventDefault() {}, stopPropagation() {} });
+  await registry['qualityList'].children[0].children[1].onclick({ preventDefault() {}, stopPropagation() {} });
   await tick();
-  check('RejectFound вызван с кандидатом', calls.length === 1 && calls[0].trackId === '42');
-  check('список отказов обновился', registry['sRejectedList'].children.length === 1);
+  check('IgnoreFound вызван с кандидатом', calls.length === 1 && calls[0].trackId === '42');
+  check('список игнорируемых обновился', registry['sIgnoredList'].children.length === 1);
   check('в списке остался только ID', api.getQualityItems().length === 1 &&
     api.getQualityItems()[0].trackId === '7');
   check('бейдж обновился', registry['settingsBadge'].textContent === '1' &&
@@ -160,8 +197,8 @@ const alreadyFlacItem = {
   const remainingRow = registry['qualityList'].children[0];
   check('фокус перешёл на оставшуюся строку', document.activeElement === remainingRow.children[0].children[0]);
 
-  console.log('scenario: last rejection closes the modal');
-  window.go.ui.App.RejectFound = async () => [];
+  console.log('scenario: last ignore closes the modal');
+  window.go.ui.App.IgnoreFound = async () => [];
   api.renderQuality([searchItem]);
   api.openQuality();
   const lastRow = registry['qualityList'].children[0];
@@ -172,7 +209,7 @@ const alreadyFlacItem = {
   check('бейдж скрыт', registry['settingsBadge'].hidden === true);
 
   console.log('scenario: backend error stays visible');
-  window.go.ui.App.RejectFound = async () => { throw new Error('boom'); };
+  window.go.ui.App.IgnoreFound = async () => { throw new Error('boom'); };
   api.renderQuality([searchItem]);
   api.openQuality();
   await registry['qualityList'].children[0].children[1].onclick({

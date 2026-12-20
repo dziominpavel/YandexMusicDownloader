@@ -283,7 +283,7 @@ func TestCheckerTTLAndPendingSkip(t *testing.T) {
 	}
 }
 
-func TestCheckerRechecksDeclinedLossless(t *testing.T) {
+func TestCheckerRechecksIgnoredLossless(t *testing.T) {
 	now := testTime()
 	p := &fakeProber{uid: 42, plus: true}
 	s := &fakeSearcher{tracks: []*downloader.Track{{
@@ -294,28 +294,62 @@ func TestCheckerRechecksDeclinedLossless(t *testing.T) {
 		Status: StatusLossless, Codec: "flac", MatchSource: "search",
 		MatchedTrackID: "42", MatchedArtist: "Artist", MatchedTitle: "Song", Exact: true,
 	})
-	j.Decline(searchEntry().Path, Declined{TrackID: "42", DeclinedAt: now})
+	j.Ignore(searchEntry().Path, Ignored{TrackID: "42", IgnoredAt: now})
 
 	res, err := c.Check(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res.Found) != 0 {
-		t.Fatalf("declined lossless must not be offered: %+v", res.Found)
+		t.Fatalf("ignored lossless must not be offered: %+v", res.Found)
 	}
 	if len(s.calls) != 1 {
-		t.Fatalf("declined file must be searched again, got %v", s.calls)
+		t.Fatalf("ignored file must be searched again, got %v", s.calls)
 	}
 	e, ok := j.Get("file:" + searchEntry().Path)
 	if !ok || e.Status != StatusNoMatch {
 		t.Fatalf("want no_match after recheck, got %+v ok=%v", e, ok)
 	}
 	if !e.NextCheck.Equal(now.Add(AutoCheckInterval)) {
-		t.Fatalf("all-declined retry must be 7 days, got %v", e.NextCheck)
+		t.Fatalf("all-ignored retry must be 7 days, got %v", e.NextCheck)
 	}
 }
 
-func TestCheckerDeclinedCandidateFallsThrough(t *testing.T) {
+func TestCheckerReoffersWhenDurationChanged(t *testing.T) {
+	now := testTime()
+	entry := searchEntry()
+	entry.DurationMs = 164000
+	p := &fakeProber{uid: 42, plus: true, probes: map[string]downloader.Probe{
+		"42": {Available: true, Codec: "flac"},
+	}}
+	s := &fakeSearcher{tracks: []*downloader.Track{{
+		ID: "42", Title: "Song", Artists: []string{"Artist"}, Available: true,
+		DurationMs: 250000,
+	}}}
+	c, j, _ := newTestChecker(t, []library.Entry{entry}, p, s)
+	j.Put("file:"+entry.Path, Entry{
+		Status: StatusLossless, Codec: "flac", MatchSource: "search",
+		MatchedTrackID: "42", MatchedArtist: "Artist", MatchedTitle: "Song",
+		Exact: true, MatchedDurationMs: 190000,
+	})
+	j.Ignore(entry.Path, Ignored{TrackID: "42", DurationMs: 190000, IgnoredAt: now})
+
+	res, err := c.Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Found) != 1 || res.Found[0].TrackID != "42" {
+		t.Fatalf("changed duration must be offered again: %+v", res.Found)
+	}
+	if res.Found[0].MatchedDurationMs != 250000 {
+		t.Fatalf("new duration must reach the UI: %+v", res.Found[0])
+	}
+	if len(p.calls) != 1 || p.calls[0] != "42" {
+		t.Fatalf("changed candidate must be probed again: %v", p.calls)
+	}
+}
+
+func TestCheckerIgnoredCandidateFallsThrough(t *testing.T) {
 	now := testTime()
 	p := &fakeProber{uid: 42, plus: true, probes: map[string]downloader.Probe{
 		"43": {Available: true, Codec: "flac"},
@@ -325,7 +359,7 @@ func TestCheckerDeclinedCandidateFallsThrough(t *testing.T) {
 		{ID: "43", Title: "Song", Artists: []string{"Artist"}, Available: true},
 	}}
 	c, j, _ := newTestChecker(t, []library.Entry{searchEntry()}, p, s)
-	j.Decline(searchEntry().Path, Declined{TrackID: "42", DeclinedAt: now})
+	j.Ignore(searchEntry().Path, Ignored{TrackID: "42", IgnoredAt: now})
 
 	res, err := c.Check(context.Background())
 	if err != nil {
@@ -335,10 +369,39 @@ func TestCheckerDeclinedCandidateFallsThrough(t *testing.T) {
 		t.Fatalf("next candidate must be offered: %+v", res.Found)
 	}
 	if len(p.calls) != 1 || p.calls[0] != "43" {
-		t.Fatalf("only the non-rejected candidate must be probed: %v", p.calls)
+		t.Fatalf("only the non-ignored candidate must be probed: %v", p.calls)
 	}
 	if e, _ := j.Get("file:" + searchEntry().Path); e.MatchedTrackID != "43" {
 		t.Fatalf("journal must point at the new candidate: %+v", e)
+	}
+}
+
+func TestCheckerPrefersMatchingDuration(t *testing.T) {
+	entry := searchEntry()
+	entry.DurationMs = 164000
+	p := &fakeProber{uid: 42, plus: true, probes: map[string]downloader.Probe{
+		"42": {Available: true, Codec: "flac"},
+		"43": {Available: true, Codec: "flac"},
+	}}
+	// The trimmed version comes first in search results but its duration
+	// differs from the local file; the full version must be preferred.
+	s := &fakeSearcher{tracks: []*downloader.Track{
+		{ID: "42", Title: "Song", Artists: []string{"Artist"}, Available: true, DurationMs: 250000},
+		{ID: "43", Title: "Song", Artists: []string{"Artist"}, Available: true, DurationMs: 164000},
+	}}
+	c, _, _ := newTestChecker(t, []library.Entry{entry}, p, s)
+	res, err := c.Check(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Found) != 1 || res.Found[0].TrackID != "43" {
+		t.Fatalf("matching duration must win: %+v", res.Found)
+	}
+	if !res.Found[0].Selected {
+		t.Fatalf("matching duration must stay preselected: %+v", res.Found[0])
+	}
+	if len(p.calls) != 1 || p.calls[0] != "43" {
+		t.Fatalf("only the duration-matching candidate must be probed: %v", p.calls)
 	}
 }
 
@@ -358,19 +421,19 @@ func TestCheckerNoCandidatesUsesThirtyDayTTL(t *testing.T) {
 	}
 }
 
-func TestCheckerIDMatchIgnoresDecline(t *testing.T) {
+func TestCheckerIDMatchIgnoresIgnore(t *testing.T) {
 	now := testTime()
 	p := &fakeProber{uid: 42, plus: true}
 	c, j, _ := newTestChecker(t, []library.Entry{idEntry()}, p, &fakeSearcher{})
 	j.Put("1", Entry{Status: StatusLossless, Codec: "flac", MatchSource: "id"})
-	j.Decline(idEntry().Path, Declined{TrackID: "1", DeclinedAt: now})
+	j.Ignore(idEntry().Path, Ignored{TrackID: "1", IgnoredAt: now})
 
 	res, err := c.Check(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res.Found) != 1 || res.Found[0].MatchSource != "id" {
-		t.Fatalf("ID match must ignore the rejection filter: %+v", res.Found)
+		t.Fatalf("ID match must ignore the ignore filter: %+v", res.Found)
 	}
 	if len(p.calls) != 0 {
 		t.Fatalf("ID lossless must be served from the journal, got probes %v", p.calls)

@@ -131,8 +131,8 @@
   const sQualityStatus = $('sQualityStatus');
   const sCheckNow = $('sCheckNow');
   const sQualityOpen = $('sQualityOpen');
-  const sRejectedList = $('sRejectedList');
-  const sRejectedEmpty = $('sRejectedEmpty');
+  const sIgnoredList = $('sIgnoredList');
+  const sIgnoredEmpty = $('sIgnoredEmpty');
   const tokenCheck = $('tokenCheck');
   const settingsError = $('settingsError');
   const tokenHelpLink = $('tokenHelpLink');
@@ -182,7 +182,7 @@
   let qualityOutputDir = '';
   let qualityItems = [];
   let qualityListOpen = false;
-  let rejectedItems = [];
+  let ignoredItems = [];
   let settingsSnapshot = null;
   let confirmAction = null;
   let confirmReturn = null;
@@ -1015,6 +1015,25 @@
     syncQualityOpen(count);
   }
 
+  const DURATION_TOLERANCE_MS = 3000;
+
+  function fmtDuration(ms) {
+    const total = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    const ss = s < 10 ? '0' + s : String(s);
+    if (h > 0) return h + ':' + (m < 10 ? '0' + m : String(m)) + ':' + ss;
+    return m + ':' + ss;
+  }
+
+  function durationMismatch(it) {
+    const local = Number(it.localDurationMs) || 0;
+    const matched = Number(it.matchedDurationMs) || 0;
+    if (!local || !matched) return false;
+    return Math.abs(local - matched) > DURATION_TOLERANCE_MS;
+  }
+
   function qualityRow(it) {
     const row = document.createElement('div');
     row.className = 'qrow';
@@ -1050,27 +1069,35 @@
       match.textContent = text;
       main.appendChild(match);
     }
+    if (it.matchSource === 'search' && it.localDurationMs && it.matchedDurationMs) {
+      const dur = document.createElement('div');
+      const mismatch = durationMismatch(it);
+      dur.className = 'qmatch' + (mismatch ? ' qmismatch' : '');
+      dur.textContent = (mismatch ? 'Длина не совпадает: ' : 'Длина: ') +
+        fmtDuration(it.localDurationMs) + ' → ' + fmtDuration(it.matchedDurationMs);
+      main.appendChild(dur);
+    }
     label.appendChild(cb);
     label.appendChild(main);
     row.appendChild(label);
     if (it.matchSource === 'search' && !it.alreadyFlac) {
-      const reject = document.createElement('button');
-      reject.type = 'button';
-      reject.className = 'btn btn-ghost btn-sm qreject';
-      reject.textContent = 'Не тот трек';
-      reject.title = 'Запомнить, что это не тот трек';
-      reject.disabled = qualityChecking;
-      reject.onclick = (e) => {
+      const ignore = document.createElement('button');
+      ignore.type = 'button';
+      ignore.className = 'btn btn-ghost btn-sm qreject';
+      ignore.textContent = 'Игнорировать';
+      ignore.title = 'Больше не предлагать это совпадение';
+      ignore.disabled = qualityChecking;
+      ignore.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
-        return rejectQualityItem(it);
+        return ignoreQualityItem(it);
       };
-      row.appendChild(reject);
+      row.appendChild(ignore);
     }
     return row;
   }
 
-  async function rejectQualityItem(it) {
+  async function ignoreQualityItem(it) {
     if (qualityChecking) {
       if (qualityError) qualityError.textContent = 'Идёт проверка — дождитесь завершения';
       return;
@@ -1078,10 +1105,10 @@
     if (qualityError) qualityError.textContent = '';
     const index = qualityItems.findIndex((x) => x.key === it.key);
     try {
-      const remaining = await callApp('RejectFound', it);
+      const remaining = await callApp('IgnoreFound', it);
       qualityItems = Array.isArray(remaining) ? remaining : [];
       updateQualityBadge(qualityItems.length);
-      refreshRejectedList();
+      refreshIgnoredList();
       if (qualityItems.length === 0) {
         closeQuality();
         return;
@@ -1105,13 +1132,13 @@
     if (target && typeof target.focus === 'function') target.focus();
   }
 
-  function renderRejectedList(items) {
-    rejectedItems = Array.isArray(items) ? items.slice() : [];
-    if (sRejectedEmpty) sRejectedEmpty.hidden = rejectedItems.length > 0;
-    if (!sRejectedList) return;
-    sRejectedList.innerHTML = '';
-    sRejectedList.hidden = rejectedItems.length === 0;
-    rejectedItems.forEach((it) => {
+  function renderIgnoredList(items) {
+    ignoredItems = Array.isArray(items) ? items.slice() : [];
+    if (sIgnoredEmpty) sIgnoredEmpty.hidden = ignoredItems.length > 0;
+    if (!sIgnoredList) return;
+    sIgnoredList.innerHTML = '';
+    sIgnoredList.hidden = ignoredItems.length === 0;
+    ignoredItems.forEach((it) => {
       const row = document.createElement('div');
       row.className = 'rejected-row';
       const main = document.createElement('div');
@@ -1131,10 +1158,10 @@
       cand.textContent = text;
       main.appendChild(local);
       main.appendChild(cand);
-      if (it.declinedAtText) {
+      if (it.ignoredAtText) {
         const when = document.createElement('div');
         when.className = 'rejected-date';
-        when.textContent = it.declinedAtText;
+        when.textContent = it.ignoredAtText;
         main.appendChild(when);
       }
       const undo = document.createElement('button');
@@ -1142,35 +1169,35 @@
       undo.className = 'btn btn-secondary btn-sm';
       undo.textContent = 'Вернуть';
       undo.disabled = qualityChecking;
-      undo.onclick = () => undoRejected(it);
+      undo.onclick = () => undoIgnored(it);
       row.appendChild(main);
       row.appendChild(undo);
-      sRejectedList.appendChild(row);
+      sIgnoredList.appendChild(row);
     });
   }
 
-  function refreshRejectedList() {
+  function refreshIgnoredList() {
     callApp('GetSettings')
       .then((s) => {
-        if (s && Array.isArray(s.QualityRejected)) renderRejectedList(s.QualityRejected);
+        if (s && Array.isArray(s.QualityIgnored)) renderIgnoredList(s.QualityIgnored);
       })
       .catch(() => {
         // The settings modal will refetch the list when it opens.
       });
   }
 
-  async function undoRejected(it) {
+  async function undoIgnored(it) {
     if (qualityChecking) {
       if (settingsError) settingsError.textContent = 'Идёт проверка — дождитесь завершения';
       return;
     }
     if (settingsError) settingsError.textContent = '';
     try {
-      const found = await callApp('UndoReject', it.path, it.trackId);
+      const found = await callApp('UndoIgnore', it.path, it.trackId);
       renderQuality(Array.isArray(found) ? found : []);
-      const index = rejectedItems.findIndex((x) => x.path === it.path && x.trackId === it.trackId);
-      if (index >= 0) rejectedItems.splice(index, 1);
-      renderRejectedList(rejectedItems);
+      const index = ignoredItems.findIndex((x) => x.path === it.path && x.trackId === it.trackId);
+      if (index >= 0) ignoredItems.splice(index, 1);
+      renderIgnoredList(ignoredItems);
     } catch (e) {
       if (settingsError) settingsError.textContent = String(e);
     }
@@ -1305,7 +1332,7 @@
     if (sCheckNow) sCheckNow.disabled = true;
     setQualityStatus('FLAC: проверка идёт…');
     if (qualityOverlay && qualityOverlay.classList.contains('open')) renderQualityList();
-    renderRejectedList(rejectedItems);
+    renderIgnoredList(ignoredItems);
   });
   events('quality-check-progress', (done, total) => {
     setQualityStatus('FLAC: проверено ' + done + '/' + total + '…');
@@ -1317,7 +1344,7 @@
     updateQualityBadge(pending || 0);
     if (err && sQualityStatus) sQualityStatus.title = err;
     if (qualityOverlay && qualityOverlay.classList.contains('open')) renderQualityList();
-    renderRejectedList(rejectedItems);
+    renderIgnoredList(ignoredItems);
   });
   events('quality-found', (items) => renderQuality(items));
   events('quality-pending', (items) => renderQuality(items));
@@ -1419,7 +1446,7 @@
       qualityOutputDir = s.OutputDir || qualityOutputDir;
       qualityChecking = !!s.QualityChecking;
       if (sCheckNow) sCheckNow.disabled = qualityChecking;
-      renderRejectedList(s.QualityRejected || []);
+      renderIgnoredList(s.QualityIgnored || []);
       updateQualityBadge(s.QualityPending || 0);
       if (s.QualityPending > 0 && qualityItems.length === 0) {
         callApp('PendingFound')
@@ -1984,11 +2011,11 @@
     openQuality,
     closeQuality,
     renderQuality,
-    renderRejectedList,
-    rejectQualityItem,
-    undoRejected,
+    renderIgnoredList,
+    ignoreQualityItem,
+    undoIgnored,
     getQualityItems: () => qualityItems,
-    getRejectedItems: () => rejectedItems,
+    getIgnoredItems: () => ignoredItems,
     showToast,
   };
 })();

@@ -184,7 +184,7 @@ func TestProbeLosslessUsesCachedAccount(t *testing.T) {
 
 func TestSearchTracks(t *testing.T) {
 	const body = `{"result":{"tracks":{"results":[
-		{"id":42,"title":"Song","available":true,"coverUri":"avatars.yandex.net/x/%%",
+		{"id":42,"title":"Song","available":true,"coverUri":"avatars.yandex.net/x/%%","durationMs":164000,
 		 "artists":[{"name":"Artist A"},{"name":"Artist B"}],
 		 "albums":[{"id":7,"title":"Album","year":2020,"genre":"rock","trackCount":10,
 		            "trackPosition":{"volume":1,"index":2}}]},
@@ -217,6 +217,7 @@ func TestSearchTracks(t *testing.T) {
 	tr := tracks[0]
 	if tr.ID != "42" || tr.Title != "Song" || tr.Album != "Album" || tr.AlbumID != "7" ||
 		tr.Year != "2020" || tr.TrackNum != 2 || tr.TrackTotal != 10 ||
+		tr.DurationMs != 164000 ||
 		strings.Join(tr.Artists, ", ") != "Artist A, Artist B" {
 		t.Fatalf("unexpected track: %+v", tr)
 	}

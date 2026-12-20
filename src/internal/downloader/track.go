@@ -44,6 +44,8 @@ type Track struct {
 	DiscNum    int
 	CoverURI   string
 	Available  bool
+	// DurationMs is the service track duration; 0 when the API omits it.
+	DurationMs int64
 	// Lyrics is the plain song text embedded into the tag.
 	Lyrics string
 	// LyricsLRC is the raw synchronized lyrics saved as .lrc.

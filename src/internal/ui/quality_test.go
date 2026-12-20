@@ -476,11 +476,13 @@ func newSearchQualityApp(t *testing.T) (*App, *capturedEvents, quality.FoundItem
 		CurrentFormat: "MP3", FoundFormat: "FLAC", MatchSource: "search", TrackID: "42",
 		MatchedArtist: "Artist", MatchedTitle: "Song (Remix)", Album: "Album", Year: "2020",
 		Confidence: 100, Selected: true, Codec: "flac",
+		LocalDurationMs: 164000, MatchedDurationMs: 190000,
 	}
 	j.Put("file:"+path, quality.Entry{
 		Status: quality.StatusLossless, Codec: "flac", MatchSource: "search",
 		MatchedTrackID: "42", MatchedArtist: "Artist", MatchedTitle: "Song (Remix)",
 		MatchedAlbum: "Album", MatchedYear: "2020", Confidence: 100, Exact: true,
+		MatchedDurationMs: 190000,
 	})
 	a := &App{
 		index: ix, qualityJournal: j, outputDir: dir,
@@ -493,17 +495,20 @@ func newSearchQualityApp(t *testing.T) (*App, *capturedEvents, quality.FoundItem
 	return a, ev, item, path
 }
 
-func TestRejectFoundKeepsLocalFileAndClearsLossless(t *testing.T) {
+func TestIgnoreFoundKeepsLocalFileAndClearsLossless(t *testing.T) {
 	a, ev, item, path := newSearchQualityApp(t)
-	remaining, err := a.RejectFound(item)
+	remaining, err := a.IgnoreFound(item)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(remaining) != 0 || len(a.PendingFound()) != 0 {
-		t.Fatalf("rejected item must leave the list: %+v / %+v", remaining, a.PendingFound())
+		t.Fatalf("ignored item must leave the list: %+v / %+v", remaining, a.PendingFound())
 	}
-	if !a.qualityJournal.IsDeclined(path, "42") {
-		t.Fatal("rejection must be stored")
+	if !a.qualityJournal.IsIgnored(path, "42", 190000) {
+		t.Fatal("ignore with the candidate duration must be stored")
+	}
+	if a.qualityJournal.IsIgnored(path, "42", 250000) {
+		t.Fatal("ignore must be bound to the stored duration")
 	}
 	if _, ok := a.qualityJournal.Get("file:" + path); ok {
 		t.Fatal("lossless entry must be cleared so the file is rechecked")
@@ -511,39 +516,40 @@ func TestRejectFoundKeepsLocalFileAndClearsLossless(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("local MP3 must not be touched: %v", err)
 	}
-	list := a.qualityJournal.DeclinedList()
-	if len(list) != 1 || list[0].MatchedTitle != "Song (Remix)" || list[0].LocalLabel != "Artist — Song" {
-		t.Fatalf("rejection metadata lost: %+v", list)
+	list := a.qualityJournal.IgnoredList()
+	if len(list) != 1 || list[0].MatchedTitle != "Song (Remix)" || list[0].LocalLabel != "Artist — Song" ||
+		list[0].DurationMs != 190000 {
+		t.Fatalf("ignore metadata lost: %+v", list)
 	}
 	if !ev.has("quality-pending") || len(ev.found) != 0 {
 		t.Fatalf("pending event must be emitted with the remaining list: %+v", ev.found)
 	}
 	s := a.GetSettingsOrFail(t)
-	if len(s.QualityRejected) != 1 || s.QualityRejected[0].TrackID != "42" {
-		t.Fatalf("settings must expose the rejected list: %+v", s.QualityRejected)
+	if len(s.QualityIgnored) != 1 || s.QualityIgnored[0].TrackID != "42" || s.QualityIgnored[0].DurationMs != 190000 {
+		t.Fatalf("settings must expose the ignored list: %+v", s.QualityIgnored)
 	}
 }
 
-func TestUndoRejectRestoresImmediateOffer(t *testing.T) {
+func TestUndoIgnoreRestoresImmediateOffer(t *testing.T) {
 	a, ev, item, path := newSearchQualityApp(t)
-	if _, err := a.RejectFound(item); err != nil {
+	if _, err := a.IgnoreFound(item); err != nil {
 		t.Fatal(err)
 	}
-	remaining, err := a.UndoReject(path, "42")
+	remaining, err := a.UndoIgnore(path, "42")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(remaining) != 1 || remaining[0].TrackID != "42" {
 		t.Fatalf("undo must restore the offer: %+v", remaining)
 	}
-	if a.qualityJournal.IsDeclined(path, "42") {
-		t.Fatal("rejection must be removed")
+	if a.qualityJournal.IsIgnored(path, "42", 190000) {
+		t.Fatal("ignore must be removed")
 	}
 	e, ok := a.qualityJournal.Get("file:" + path)
-	if !ok || e.Status != quality.StatusLossless || e.MatchedTrackID != "42" {
+	if !ok || e.Status != quality.StatusLossless || e.MatchedTrackID != "42" || e.MatchedDurationMs != 190000 {
 		t.Fatalf("lossless entry must be restored: %+v ok=%v", e, ok)
 	}
-	if len(a.GetSettingsOrFail(t).QualityRejected) != 0 {
+	if len(a.GetSettingsOrFail(t).QualityIgnored) != 0 {
 		t.Fatal("settings list must be empty after undo")
 	}
 	if !ev.has("quality-pending") || len(ev.found) != 1 {
@@ -551,12 +557,12 @@ func TestUndoRejectRestoresImmediateOffer(t *testing.T) {
 	}
 }
 
-func TestUndoRejectWithoutMetadataDoesNotInventOffer(t *testing.T) {
+func TestUndoIgnoreWithoutMetadataDoesNotInventOffer(t *testing.T) {
 	a, _, _, path := newSearchQualityApp(t)
 	a.found = nil
 	a.qualityJournal.Forget("file:" + path)
-	a.qualityJournal.Decline(path, quality.Declined{TrackID: "42", LocalLabel: "Artist — Song"})
-	remaining, err := a.UndoReject(path, "42")
+	a.qualityJournal.Ignore(path, quality.Ignored{TrackID: "42", LocalLabel: "Artist — Song"})
+	remaining, err := a.UndoIgnore(path, "42")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -568,15 +574,15 @@ func TestUndoRejectWithoutMetadataDoesNotInventOffer(t *testing.T) {
 	}
 }
 
-func TestRejectFoundGuards(t *testing.T) {
+func TestIgnoreFoundGuards(t *testing.T) {
 	a, _, item, path := newSearchQualityApp(t)
-	if _, err := (&App{}).RejectFound(item); err == nil {
+	if _, err := (&App{}).IgnoreFound(item); err == nil {
 		t.Fatal("missing journal must fail")
 	}
 	a.qualityMu.Lock()
 	a.checking = true
 	a.qualityMu.Unlock()
-	if _, err := a.RejectFound(item); err == nil {
+	if _, err := a.IgnoreFound(item); err == nil {
 		t.Fatal("checking app must reject")
 	}
 	a.qualityMu.Lock()
@@ -584,20 +590,83 @@ func TestRejectFoundGuards(t *testing.T) {
 	a.qualityMu.Unlock()
 	idItem := item
 	idItem.MatchSource = "id"
-	if _, err := a.RejectFound(idItem); err == nil {
-		t.Fatal("ID match must not be rejectable")
+	if _, err := a.IgnoreFound(idItem); err == nil {
+		t.Fatal("ID match must not be ignorable")
 	}
 	stale := item
 	stale.TrackID = "99"
-	if _, err := a.RejectFound(stale); err == nil {
+	if _, err := a.IgnoreFound(stale); err == nil {
 		t.Fatal("stale item must be rejected")
 	}
-	if _, err := a.UndoReject(path, "99"); err == nil {
-		t.Fatal("missing rejection must be reported")
+	if _, err := a.UndoIgnore(path, "99"); err == nil {
+		t.Fatal("missing ignore must be reported")
 	}
 }
 
-func TestQualityRejectAndNextCandidateIntegration(t *testing.T) {
+func TestIgnoreFoundWritesLogWithoutToken(t *testing.T) {
+	a, _, item, path := newSearchQualityApp(t)
+	var logs []string
+	a.logSink = func(s, _ string) { logs = append(logs, s) }
+	if _, err := a.IgnoreFound(item); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.UndoIgnore(path, "42"); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(logs, "\n")
+	if !strings.Contains(joined, "[ignore]") || !strings.Contains(joined, "больше не предлагать") ||
+		!strings.Contains(joined, "возвращено") || !strings.Contains(joined, "Song (Remix)") {
+		t.Fatalf("ignore logs missing: %v", logs)
+	}
+	if strings.Contains(joined, "Authorization") {
+		t.Fatalf("token leaked into logs: %v", logs)
+	}
+}
+
+func TestDownloadFoundIgnoresUncheckedSearchMatchWithDuration(t *testing.T) {
+	dir := t.TempDir()
+	selectedPath := filepath.Join(dir, "selected.mp3")
+	ignoredPath := filepath.Join(dir, "ignored.mp3")
+	for _, p := range []string{selectedPath, ignoredPath} {
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ix := library.New(filepath.Join(t.TempDir(), "cache.json"), dir)
+	ix.Refresh(nil)
+	j := quality.NewJournal("")
+	selectedItem := quality.FoundItem{
+		Key: selectedPath, Path: selectedPath, FileName: filepath.Base(selectedPath),
+		Label: "Artist — Selected", CurrentFormat: "MP3", FoundFormat: "FLAC",
+		MatchSource: "id", TrackID: "42", Selected: true,
+	}
+	ignoredItem := quality.FoundItem{
+		Key: ignoredPath, Path: ignoredPath, FileName: filepath.Base(ignoredPath),
+		Label: "Artist — Trimmed", CurrentFormat: "MP3", FoundFormat: "FLAC",
+		MatchSource: "search", TrackID: "43", MatchedTitle: "Trimmed",
+		LocalDurationMs: 250000, MatchedDurationMs: 164000, Selected: false, Codec: "flac",
+	}
+	a := &App{
+		client: downloader.NewClient(""), index: ix, qualityJournal: j,
+		outputDir: dir, found: []quality.FoundItem{selectedItem, ignoredItem},
+	}
+	a.eventSink = func(string, ...any) {}
+	a.logSink = func(string, string) {}
+
+	if err := a.DownloadFound([]quality.FoundItem{selectedItem}); err != nil {
+		t.Fatal(err)
+	}
+	list := j.IgnoredList()
+	if len(list) != 1 || list[0].TrackID != "43" || list[0].DurationMs != 164000 {
+		t.Fatalf("unchecked search match must be ignored with its duration: %+v", list)
+	}
+	if !j.IsIgnored(ignoredPath, "43", 164000) || j.IsIgnored(ignoredPath, "43", 250000) {
+		t.Fatalf("ignore fingerprint mismatch: %+v", j.IgnoredList())
+	}
+	waitUpgradeQueue(t, a)
+}
+
+func TestQualityIgnoreAndNextCandidateIntegration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/account/status":
@@ -635,12 +704,12 @@ func TestQualityRejectAndNextCandidateIntegration(t *testing.T) {
 		t.Fatalf("first check must find 42: %+v", res.Found)
 	}
 	item := res.Found[0]
-	remaining, err := a.RejectFound(item)
+	remaining, err := a.IgnoreFound(item)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(remaining) != 0 {
-		t.Fatalf("rejected item must disappear: %+v", remaining)
+		t.Fatalf("ignored item must disappear: %+v", remaining)
 	}
 
 	res, err = a.CheckQuality()
@@ -650,18 +719,18 @@ func TestQualityRejectAndNextCandidateIntegration(t *testing.T) {
 	if len(res.Found) != 1 || res.Found[0].TrackID != "43" {
 		t.Fatalf("next check must find the other version: %+v", res.Found)
 	}
-	if !j.IsDeclined(item.Path, "42") {
-		t.Fatal("42 must stay rejected")
+	if !j.IsIgnored(item.Path, "42", 0) {
+		t.Fatal("42 must stay ignored")
 	}
 
-	remaining, err = a.UndoReject(item.Path, "42")
+	remaining, err = a.UndoIgnore(item.Path, "42")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(remaining) != 1 || remaining[0].TrackID != "42" {
 		t.Fatalf("undo must restore 42: %+v", remaining)
 	}
-	if j.IsDeclined(item.Path, "42") {
+	if j.IsIgnored(item.Path, "42", 0) {
 		t.Fatal("42 must be allowed again")
 	}
 }

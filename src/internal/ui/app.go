@@ -1006,7 +1006,7 @@ type Settings struct {
 	QualityText     string
 	QualityChecking bool
 	QualityPending  int
-	QualityRejected []quality.DeclinedItem
+	QualityIgnored  []quality.IgnoredItem
 }
 
 // GetSettings returns the applied configuration with defaults filled in.
@@ -1028,9 +1028,9 @@ func (a *App) GetSettings() (Settings, error) {
 		subdirTemplate = "%artist%/%album%"
 	}
 	qs := a.qualityStatusView()
-	var rejected []quality.DeclinedItem
+	var ignored []quality.IgnoredItem
 	if a.qualityJournal != nil {
-		rejected = a.qualityJournal.DeclinedList()
+		ignored = a.qualityJournal.IgnoredList()
 	}
 	return Settings{
 		Token:           cfg.Token,
@@ -1048,7 +1048,7 @@ func (a *App) GetSettings() (Settings, error) {
 		QualityText:     qs.Text,
 		QualityChecking: qs.Checking,
 		QualityPending:  qs.Pending,
-		QualityRejected: rejected,
+		QualityIgnored:  ignored,
 	}, nil
 }
 

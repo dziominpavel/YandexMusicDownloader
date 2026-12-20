@@ -5,6 +5,14 @@
 
 ## [Unreleased]
 
+**Изменено**
+- Кнопка «Не тот трек» стала «Игнорировать», а список в настройках — «Игнорируемые совпадения».
+- Игнорирование помнит ID и длительность версии с сервиса и снова предложит трек, если сервис заменит её.
+- Поиск FLAC сравнивает длительность: урезанная версия не предвыбирается и помечается «Длина не совпадает».
+
+### Изменено
+- `ignore-quality-candidate`: журнал `flac-quality.json` v3 (`declined` → `ignored`, отпечаток кандидата — ID + длительность, миграция v1/v2 сохраняет отказы по ID), сравнение длительностей локального файла (`tagread` через `mtag.AudioProperties`, `library.Entry.DurationMs`, `cacheVersion` 3) и кандидата (`durationMs` из `/search` в `downloader.Track`), порог 3 с в `quality.DurationTolerance`; несовпадение длины снимает предвыбор и показывается в строке окна найденного; `Checker` исключает только кандидатов с совпавшим отпечатком и предпочитает совпадающую длину, `Pending`/`DownloadFound`/`IgnoreFound`/`UndoIgnore`/`QualityIgnored` переименованы, логи `[ignore]`. Тесты: `internal/{tagread,library,downloader,quality,ui}`, стенд `tests/quality_ignore_check.js` вместо `quality_reject_check.js`, обновлён `tests/settings_check.js`. Change: `openspec/changes/ignore-quality-candidate`.
+
 ## [1.1.3] — 2026-12-07 (PATCH)
 
 **Изменено**

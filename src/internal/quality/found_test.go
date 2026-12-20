@@ -72,7 +72,7 @@ func TestPendingPreselectionAndAlreadyFlac(t *testing.T) {
 	}
 }
 
-func TestPendingDeclinedAlreadyFlacIsSkipped(t *testing.T) {
+func TestPendingIgnoredAlreadyFlacIsSkipped(t *testing.T) {
 	now := testTime()
 	path := `c:\music\b.mp3`
 	flacPath := `c:\music\b.flac`
@@ -80,17 +80,17 @@ func TestPendingDeclinedAlreadyFlacIsSkipped(t *testing.T) {
 	j.Put("file:"+path, Entry{
 		Status: StatusLossless, MatchSource: "search", MatchedTrackID: "42",
 	})
-	j.Decline(path, Declined{TrackID: "42", DeclinedAt: now})
+	j.Ignore(path, Ignored{TrackID: "42", IgnoredAt: now})
 	entries := []library.Entry{
 		{Path: path, Ext: ".mp3", Artists: "Artist", Title: "Song", Matchable: true},
 		{Path: flacPath, Ext: ".flac", TrackID: "42", Artists: "Artist", Title: "Song", Matchable: true},
 	}
 	if got := Pending(entries, j, now, FormatOptions{}); len(got) != 0 {
-		t.Fatalf("declined match must hide the existing-FLAC offer too: %+v", got)
+		t.Fatalf("ignored match must hide the existing-FLAC offer too: %+v", got)
 	}
 }
 
-func TestPendingDeclinedIsSkipped(t *testing.T) {
+func TestPendingIgnoredIsSkipped(t *testing.T) {
 	now := testTime()
 	path := `c:\music\b.mp3`
 	j := NewJournal("")
@@ -98,15 +98,53 @@ func TestPendingDeclinedIsSkipped(t *testing.T) {
 		Status: StatusLossless, MatchSource: "search",
 		MatchedTrackID: "42", Exact: true,
 	})
-	j.Decline(path, Declined{TrackID: "42", DeclinedAt: now})
+	j.Ignore(path, Ignored{TrackID: "42", IgnoredAt: now})
 	entries := []library.Entry{{Path: path, Ext: ".mp3", Artists: "Artist", Title: "Song", Matchable: true}}
 	if got := Pending(entries, j, now, FormatOptions{}); len(got) != 0 {
-		t.Fatalf("declined match must not be pending: %+v", got)
+		t.Fatalf("ignored match must not be pending: %+v", got)
 	}
-	if _, ok := j.Undecline(path, "42"); !ok {
-		t.Fatal("undo must find the rejection")
+	if _, ok := j.Unignore(path, "42"); !ok {
+		t.Fatal("undo must find the ignore")
 	}
 	if got := Pending(entries, j, now, FormatOptions{}); len(got) != 1 {
 		t.Fatalf("undone match must be pending again: %+v", got)
+	}
+}
+
+func TestPendingDurationMismatchNotSelected(t *testing.T) {
+	now := testTime()
+	path := `c:\music\bober.mp3`
+	entries := []library.Entry{{
+		Path: path, Ext: ".mp3", Artists: "SLAVA SKRIPKA", Title: "Бобр",
+		Matchable: true, DurationMs: 164000,
+	}}
+	j := NewJournal("")
+	j.Put("file:"+path, Entry{
+		Status: StatusLossless, Codec: "flac-mp4", MatchSource: "search",
+		MatchedTrackID: "42", MatchedArtist: "SLAVA SKRIPKA", MatchedTitle: "Бобр",
+		Confidence: 100, Exact: true, MatchedDurationMs: 250000,
+	})
+
+	got := Pending(entries, j, now, FormatOptions{})
+	if len(got) != 1 {
+		t.Fatalf("want one pending item, got %+v", got)
+	}
+	it := got[0]
+	if it.Selected {
+		t.Fatalf("duration mismatch must not be preselected: %+v", it)
+	}
+	if it.LocalDurationMs != 164000 || it.MatchedDurationMs != 250000 {
+		t.Fatalf("durations must reach the UI: %+v", it)
+	}
+
+	// A duration within the tolerance keeps the match confident.
+	j.Put("file:"+path, Entry{
+		Status: StatusLossless, Codec: "flac-mp4", MatchSource: "search",
+		MatchedTrackID: "42", MatchedArtist: "SLAVA SKRIPKA", MatchedTitle: "Бобр",
+		Confidence: 100, Exact: true, MatchedDurationMs: 165000,
+	})
+	got = Pending(entries, j, now, FormatOptions{})
+	if len(got) != 1 || !got[0].Selected {
+		t.Fatalf("close durations must stay preselected: %+v", got)
 	}
 }

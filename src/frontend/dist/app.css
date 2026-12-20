@@ -429,6 +429,7 @@ body[data-state="settled"] .link-row { margin-top: 0; }
 .qname { font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
 .qmeta { margin-top: 2px; font-size: 11px; color: var(--text-muted); overflow-wrap: anywhere; }
 .qmatch { margin-top: 2px; font-size: 11px; color: var(--accent); overflow-wrap: anywhere; }
+.qmatch.qmismatch { color: var(--warning); }
 .qreject { flex: none; margin-top: -1px; white-space: nowrap; }
 
 /* Drop overlay */

@@ -530,6 +530,51 @@ func TestCacheVersionOneIsIgnored(t *testing.T) {
 	}
 }
 
+func TestCacheVersionTwoIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	cache := filepath.Join(t.TempDir(), "cache.json")
+	writeRaw(t, dir, "A - Song.mp3", "x")
+	refresh(t, New(cache, dir))
+
+	// Version 2 has no duration field; it must be rebuilt.
+	if err := os.WriteFile(cache, []byte(`{"version":2,"entries":[{"path":"stale.mp3"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ix := New(cache, dir)
+	if ix.Len() != 0 {
+		t.Fatalf("v2 cache must be ignored, got %d", ix.Len())
+	}
+	lines := refresh(t, ix)
+	if !hasLine(lines, "перечитано 1") {
+		t.Fatalf("v2 cache must trigger a rescan, got %v", lines)
+	}
+}
+
+func TestIndexStoresDurationAndCacheKeepsIt(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "cache.json")
+	p := tagFixture(t, "mp3-id3v24.mp3", ".mp3", tagger.Meta{Title: "Бобр", Artists: []string{"SLAVA SKRIPKA"}})
+	dir := filepath.Dir(p)
+
+	ix := New(cache, dir)
+	refresh(t, ix)
+	e, ok := ix.entries[p]
+	if !ok {
+		t.Fatalf("fixture must be indexed: %s", p)
+	}
+	if e.DurationMs < 500 || e.DurationMs > 3000 {
+		t.Fatalf("DurationMs = %d, want about 1000", e.DurationMs)
+	}
+
+	ix2 := New(cache, dir)
+	e2, ok := ix2.entries[p]
+	if !ok {
+		t.Fatalf("cache must load the entry: %s", p)
+	}
+	if e2.DurationMs != e.DurationMs {
+		t.Fatalf("cached DurationMs = %d, want %d", e2.DurationMs, e.DurationMs)
+	}
+}
+
 func TestAddFileWithoutRescan(t *testing.T) {
 	dir := t.TempDir()
 	ix := New(filepath.Join(t.TempDir(), "cache.json"), dir)
