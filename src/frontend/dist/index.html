@@ -47,6 +47,7 @@
       <button id="openFolderBtn" class="btn btn-ghost icon-btn" type="button" aria-label="Открыть папку загрузок" title="Открыть папку загрузок">
         <svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>
       </button>
+      <button id="updatePill" class="btn btn-ghost update-pill" type="button" hidden></button>
       <button id="settingsBtn" class="btn btn-ghost icon-btn settings-btn" type="button" aria-label="Настройки" title="Настройки">
         <svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>
         <span id="settingsBadge" class="badge badge-accent settings-badge" hidden>0</span>
@@ -90,6 +91,14 @@
       </div>
       <p id="composerHint" class="composer-hint">Enter — в очередь. Можно несколько ссылок. FLAC, если доступен, иначе MP3.</p>
     </section>
+
+    <div id="updateReadyStrip" class="update-ready-strip" hidden>
+      <span id="updateReadyStripText" class="update-ready-text"></span>
+      <span class="update-ready-actions">
+        <button id="stripRestart" class="btn btn-primary btn-sm" type="button">Перезапустить</button>
+        <button id="stripLater" class="btn btn-ghost btn-sm" type="button">Позже</button>
+      </span>
+    </div>
 
     <section id="queueSection" class="queue card" aria-labelledby="queueTitle" hidden>
       <div class="queue-head">
@@ -232,7 +241,7 @@
         </div>
       </section>
 
-      <section class="settings-section">
+      <section id="aboutSection" class="settings-section">
         <h3>О приложении</h3>
         <p class="about-row">
           <span class="about-label">Версия приложения</span>
@@ -241,13 +250,29 @@
         <div class="about-update">
           <button type="button" id="updateCheck" class="btn btn-secondary">Проверить версию</button>
           <p id="updateStatus" class="about-status" role="status" aria-live="polite"></p>
+          <div id="updateProgress" class="update-progress" hidden>
+            <div id="updateBar" class="qbar update-bar" role="progressbar" aria-label="Скачивание обновления" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div id="updateFill" class="qfill"></div>
+            </div>
+            <div class="update-progress-row">
+              <span id="updatePhaseText" class="about-status"></span>
+              <button type="button" id="updateCancel" class="btn btn-ghost btn-sm">Отменить</button>
+            </div>
+          </div>
           <div id="updateBlock" class="update-offer" hidden>
             <p class="about-row">
               <span class="about-label">Новая версия</span>
               <output id="updateVersion" class="about-value"></output>
             </p>
             <pre id="updateNotes" class="update-notes"></pre>
-            <button type="button" id="updateApply" class="btn btn-primary" hidden>Обновить и перезапустить</button>
+            <button type="button" id="updateDownload" class="btn btn-primary">Скачать обновление</button>
+          </div>
+          <div id="updateReady" class="update-offer" hidden>
+            <p id="updateReadyText" class="about-status"></p>
+            <div class="update-ready-actions">
+              <button type="button" id="updateRestart" class="btn btn-primary">Перезапустить и обновить</button>
+              <button type="button" id="updateCancelStaged" class="btn btn-ghost">Отменить обновление</button>
+            </div>
           </div>
         </div>
       </section>

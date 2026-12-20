@@ -390,6 +390,17 @@ body[data-state="settled"] .link-row { margin-top: 0; }
 .about-status { margin: 0; min-height: 15px; font-size: 12px; line-height: 1.4; color: var(--text-muted); overflow-wrap: anywhere; }
 .update-offer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .update-notes { margin: 0; max-height: 110px; max-width: 100%; overflow: auto; padding: 6px 8px; font: inherit; font-size: 12px; line-height: 1.45; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--border); border-radius: 6px; }
+.update-pill { height: 24px; padding: 0 9px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
+.update-pill:hover { background: var(--accent); color: var(--accent-ink); }
+.update-progress { display: flex; flex-direction: column; gap: 6px; width: 100%; max-width: 340px; }
+.update-bar { margin-top: 0; }
+.qfill.indeterminate { width: 35%; animation: update-slide 1.1s ease-in-out infinite alternate; }
+@keyframes update-slide { from { margin-left: 0; } to { margin-left: 65%; } }
+.update-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.update-progress-row .btn { flex: none; }
+.update-ready-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.update-ready-strip { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); font-size: 13px; }
+.update-ready-text { flex: 1; min-width: 180px; }
 .rejected-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
 .rejected-title { margin: 0 0 7px; font-size: 11px; font-weight: 600; color: var(--text-muted); }
 .rejected-list { max-height: 170px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }

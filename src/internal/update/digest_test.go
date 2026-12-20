@@ -72,7 +72,7 @@ func TestDownloadDigest(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	dest := filepath.Join(t.TempDir(), "release.zip")
-	got, err := DownloadZip(context.Background(), srv.Client(), srv.URL, dest)
+	got, err := DownloadZip(context.Background(), srv.Client(), srv.URL, dest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

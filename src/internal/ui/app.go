@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -85,17 +86,36 @@ type App struct {
 	downloadHook  queue.DownloadFunc
 	duplicateHook queue.DuplicateFunc
 
-	// updateOffer is the release the window may apply; nil means no newer
-	// release was offered, so there is nothing to apply.
+	// updatePhase drives the self-update state machine; updateOffer is the
+	// release being checked, downloaded or staged (nil = nothing offered).
+	updatePhase updatePhase
 	updateOffer *update.Release
-	// updateBusy is true while a check or an update request is in flight.
-	updateBusy   bool
-	updateCancel context.CancelFunc
+	updateErr   string
+	// updateDone/updateTotal are the live download counters (total -1 =
+	// unknown size).
+	updateDone  int64
+	updateTotal int64
+	// updateWork is the staging temp dir kept while ready; the stage paths
+	// point at the extracted binaries and the updater copy inside it.
+	updateWork         string
+	updateInstallDir   string
+	updateStageApp     string
+	updateStageFFmpeg  string
+	updateStageUpdater string
+	// updateCheckGen/updateDlGen invalidate late answers from cancelled
+	// requests when the state has already moved on.
+	updateCheckGen    int
+	updateCheckCancel context.CancelFunc
+	updateDlGen       int
+	updateDlCancel    context.CancelFunc
+	// updateLastEmit/updateLastPct throttle update-progress events.
+	updateLastEmit time.Time
+	updateLastPct  int
 
 	// update*Hook, copySelfHook and exeDirHook are test seams for the
 	// self-update; nil means the real implementation.
 	updateFetchHook    func(context.Context) (update.Release, error)
-	updateDownloadHook func(context.Context, string, string) (string, error)
+	updateDownloadHook func(context.Context, string, string, func(done, total int64)) (string, error)
 	updateExtractHook  func(string, string) (string, string, error)
 	updateProbeHook    func(string) error
 	updateStartHook    func(string, []string) error

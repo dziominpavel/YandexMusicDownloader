@@ -111,7 +111,22 @@
   const updateBlock = $('updateBlock');
   const updateVersionOut = $('updateVersion');
   const updateNotesOut = $('updateNotes');
-  const updateApplyBtn = $('updateApply');
+  const updateDownloadBtn = $('updateDownload');
+  const updateProgress = $('updateProgress');
+  const updateBar = $('updateBar');
+  const updateFill = $('updateFill');
+  const updatePhaseText = $('updatePhaseText');
+  const updateCancelBtn = $('updateCancel');
+  const updateReadyBlock = $('updateReady');
+  const updateReadyText = $('updateReadyText');
+  const updateRestartBtn = $('updateRestart');
+  const updateCancelStagedBtn = $('updateCancelStaged');
+  const updatePill = $('updatePill');
+  const updateReadyStrip = $('updateReadyStrip');
+  const updateReadyStripText = $('updateReadyStripText');
+  const stripRestartBtn = $('stripRestart');
+  const stripLaterBtn = $('stripLater');
+  const aboutSection = $('aboutSection');
   const sToken = $('sToken');
   const sOutput = $('sOutput');
   const sOutputPick = $('sOutputPick');
@@ -189,13 +204,21 @@
   let confirmPreviousFocus = null;
   let activeModal = null;
   let queueReady = false;
-  // updateBusy is true while a version check or a download is running;
-  // updateOffered is true only when the checked release is newer.
-  let updateBusy = false;
-  let updateOffered = false;
-  // updateGen identifies the current request: an answer from an older one must
-  // not repaint the section or unblock a newer request.
-  let updateGen = 0;
+  // The backend owns the self-update state machine; updateState is its latest
+  // snapshot and drives every piece of update UI (section, pill, strip), so
+  // all three stay correct while the settings window is closed.
+  let updateState = { phase: 'idle', available: false, version: '', notes: '', message: '', error: '', done: 0, total: -1 };
+  let qualityPendingCount = 0;
+  // updateStatusOverride is a transient status line the snapshot does not
+  // carry (check outcomes, synchronous start errors); a phase change clears it.
+  let updateStatusOverride = '';
+  // stripDismissed hides the ready strip for the rest of the session; the pill
+  // and the settings section keep showing the staged update.
+  let stripDismissed = false;
+  // checkGen identifies the current version check: a late answer from a
+  // cancelled check must not repaint the section or unblock a newer check.
+  let checkGen = 0;
+  let checkBusy = false;
 
   function announce(text) {
     if (!progressAnnounce || !text) return;
@@ -1003,15 +1026,12 @@
 
   function updateQualityBadge(n) {
     const count = Number(n) || 0;
+    qualityPendingCount = count;
     if (settingsBadge) {
       settingsBadge.hidden = count <= 0;
       settingsBadge.textContent = String(count);
     }
-    if (settingsBtn) {
-      const label = count > 0 ? 'Настройки, найдено FLAC: ' + count : 'Настройки';
-      settingsBtn.title = label;
-      if (settingsBtn.setAttribute) settingsBtn.setAttribute('aria-label', label);
-    }
+    renderSettingsChrome();
     syncQualityOpen(count);
   }
 
@@ -1424,9 +1444,9 @@
     if (!settingsOverlay) return;
     if (settingsError) settingsError.textContent = '';
     renderAppVersion();
-    // The update section always starts from the button: no check on open.
-    clearUpdateOffer();
-    setUpdateStatus('');
+    // The update section never checks on open; it renders the backend state,
+    // so a background download or a staged update survives closing settings.
+    refreshUpdateState();
     callApp('GetSettings').then((s) => {
       if (sToken) sToken.value = s.Token || '';
       if (sLibrary) sLibrary.value = s.LibraryDir || '';
@@ -1499,7 +1519,7 @@
       return;
     }
     closeTokenHelp(false);
-    if (updateBusy) cancelUpdateRequest();
+    if (checkBusy) cancelCheckRequest();
     settingsOverlay.classList.remove('open');
     settingsOverlay.setAttribute('aria-hidden', 'true');
     activeModal = null;
@@ -1631,6 +1651,9 @@
   }
 
   // --- Self-update section ---
+  // The backend owns the state machine (idle/checking/offered/downloading/
+  // preparing/ready); the frontend renders snapshots from update-state
+  // events and GetUpdateState, so a download outlives the settings window.
   // Default verbs of the unsaved-settings question: one copy for openConfirm
   // and for the reset in closeConfirm.
   const CONFIRM_DEFAULTS = { cancel: 'Остаться', ok: 'Закрыть без сохранения' };
@@ -1644,114 +1667,224 @@
     if (updateStatusOut) updateStatusOut.textContent = text || '';
   }
 
-  function clearUpdateOffer() {
-    updateOffered = false;
-    if (updateBlock) updateBlock.hidden = true;
-    if (updateVersionOut) updateVersionOut.textContent = '';
-    if (updateNotesOut) updateNotesOut.textContent = '';
-    if (updateApplyBtn) updateApplyBtn.hidden = true;
+  function updatePct(st) {
+    const total = Number(st && st.total) || 0;
+    return total > 0 ? Math.round(((Number(st.done) || 0) * 100) / total) : -1;
   }
 
-  function renderUpdate(info) {
-    if (!info || !info.available) {
-      clearUpdateOffer();
-      setUpdateStatus((info && info.message) || '');
+  function updatePhaseLabel(st) {
+    const pct = updatePct(st);
+    switch (st && st.phase) {
+      case 'checking': return 'проверка версии';
+      case 'downloading': return pct >= 0 ? 'скачивание ' + pct + '%' : 'скачивание ' + fmtMB(st.done) + ' МБ';
+      case 'preparing': return 'подготовка';
+      case 'ready': return 'готово к установке';
+      default: return '';
+    }
+  }
+
+  // renderSettingsChrome composes the settings button's title/accessible name
+  // from both signals it carries: the FLAC counter badge and update state.
+  function renderSettingsChrome() {
+    if (!settingsBtn) return;
+    const parts = ['Настройки'];
+    if (qualityPendingCount > 0) parts.push('найдено FLAC: ' + qualityPendingCount);
+    const label = updatePhaseLabel(updateState);
+    if (label && updateState.version) parts.push('обновление ' + updateState.version + ': ' + label);
+    const text = parts.join(' · ');
+    settingsBtn.title = text;
+    if (settingsBtn.setAttribute) settingsBtn.setAttribute('aria-label', text);
+  }
+
+  function renderUpdateProgress() {
+    const st = updateState;
+    const preparing = st.phase === 'preparing';
+    const pct = updatePct(st);
+    if (updateFill) {
+      if (preparing || pct < 0) updateFill.classList.add('indeterminate');
+      else updateFill.classList.remove('indeterminate');
+      updateFill.style.width = preparing || pct < 0 ? '' : pct + '%';
+    }
+    if (updateBar) updateBar.setAttribute('aria-valuenow', String(preparing || pct < 0 ? 0 : pct));
+    if (updatePhaseText) {
+      updatePhaseText.textContent = preparing
+        ? 'Подготовка обновления…'
+        : 'Скачивание… ' + fmtBytes(st.done, st.total) + (pct >= 0 ? ' (' + pct + '%)' : '');
+    }
+  }
+
+  function renderUpdateSection() {
+    const st = updateState;
+    const phase = st.phase;
+
+    let status = updateStatusOverride || '';
+    if (!status && st.error) status = st.error;
+    if (!status && phase === 'offered') status = st.message || '';
+    if (!status && phase === 'checking') status = 'Проверка…';
+    setUpdateStatus(status);
+
+    if (updateCheckBtn) {
+      updateCheckBtn.hidden = phase === 'downloading' || phase === 'preparing' || phase === 'ready';
+      updateCheckBtn.disabled = checkBusy || phase === 'checking';
+    }
+    if (updateProgress) updateProgress.hidden = !(phase === 'downloading' || phase === 'preparing');
+    if (phase === 'downloading' || phase === 'preparing') renderUpdateProgress();
+
+    if (updateBlock) updateBlock.hidden = phase !== 'offered';
+    if (phase === 'offered') {
+      if (updateVersionOut) updateVersionOut.textContent = st.version || '';
+      // The release body is plain text, never markup.
+      if (updateNotesOut) updateNotesOut.textContent = st.notes || '';
+    }
+    if (updateReadyBlock) updateReadyBlock.hidden = phase !== 'ready';
+    if (phase === 'ready' && updateReadyText) {
+      updateReadyText.textContent = 'Скачано. Перезапуск установит версию ' + (st.version || '') + '.';
+    }
+
+    if (updateReadyStrip) updateReadyStrip.hidden = !(phase === 'ready' && !stripDismissed);
+    if (phase === 'ready' && updateReadyStripText) {
+      updateReadyStripText.textContent = 'Обновление ' + (st.version || '') + ' скачано и готово к установке.';
+    }
+  }
+
+  function renderUpdateChrome() {
+    const st = updateState;
+    if (updatePill) {
+      let text = '';
+      if (st.phase === 'downloading') text = '↓ ' + (updatePct(st) >= 0 ? updatePct(st) + '%' : fmtMB(st.done) + ' МБ');
+      else if (st.phase === 'preparing') text = '…';
+      else if (st.phase === 'ready') text = '↑ готово';
+      updatePill.hidden = !text;
+      if (text) {
+        const label = 'обновление ' + (st.version || '') + ': ' + updatePhaseLabel(st);
+        updatePill.textContent = text;
+        updatePill.title = label;
+        if (updatePill.setAttribute) updatePill.setAttribute('aria-label', label + '. Открыть настройки');
+      }
+    }
+    renderSettingsChrome();
+  }
+
+  // renderUpdateState applies a backend snapshot: section, pill and strip all
+  // follow it, including while the settings window is closed.
+  function renderUpdateState(st) {
+    if (!st || !st.phase) return;
+    const prevPhase = updateState.phase;
+    updateState = st;
+    if (st.phase !== prevPhase) {
+      updateStatusOverride = '';
+      if (st.phase === 'ready' && prevPhase !== 'ready') {
+        stripDismissed = false;
+        showToast('Обновление ' + (st.version || '') + ' скачано и готово к установке.');
+      }
+      const settingsOpen = settingsOverlay && settingsOverlay.classList.contains('open');
+      if (st.phase === 'offered' && st.error && !settingsOpen) {
+        showToast('Не удалось скачать обновление. Подробности — в журнале.');
+      }
+    }
+    renderUpdateSection();
+    renderUpdateChrome();
+  }
+
+  function refreshUpdateState() {
+    if (!canCall('GetUpdateState')) return Promise.resolve();
+    return callApp('GetUpdateState')
+      .then((st) => renderUpdateState(st))
+      .catch(() => {});
+  }
+
+  events('update-state', (st) => renderUpdateState(st));
+  events('update-progress', (done, total) => {
+    if (updateState.phase !== 'downloading') return;
+    updateState = Object.assign({}, updateState, { done: Number(done) || 0, total: Number(total) || 0 });
+    renderUpdateSection();
+    renderUpdateChrome();
+  });
+
+  // CheckUpdate runs only from this button: opening settings never calls it.
+  function checkVersion() {
+    if (checkBusy) return;
+    const phase = updateState.phase;
+    if (phase === 'downloading' || phase === 'preparing' || phase === 'ready') return;
+    if (!canCall('CheckUpdate')) {
+      updateStatusOverride = 'Проверка версии недоступна в этой сборке';
+      renderUpdateSection();
       return;
     }
-    updateOffered = true;
-    setUpdateStatus(info.message || '');
-    if (updateVersionOut) updateVersionOut.textContent = info.version || '';
-    // The release body is plain text, never markup.
-    if (updateNotesOut) updateNotesOut.textContent = info.notes || '';
-    if (updateBlock) updateBlock.hidden = false;
-    if (updateApplyBtn) updateApplyBtn.hidden = false;
+    const gen = ++checkGen;
+    checkBusy = true;
+    updateStatusOverride = 'Проверка…';
+    renderUpdateSection();
+    Promise.resolve()
+      .then(() => app().CheckUpdate())
+      .then((info) => {
+        if (gen !== checkGen) return null;
+        if (info && info.message) updateStatusOverride = info.message;
+        // Resync for outcomes the snapshot text does not carry (up-to-date).
+        return refreshUpdateState();
+      })
+      .catch((e) => {
+        if (gen === checkGen) updateStatusOverride = String(e);
+      })
+      .then(() => {
+        if (gen !== checkGen) return;
+        checkBusy = false;
+        renderUpdateSection();
+      });
   }
 
-  function setUpdateControls(disabled) {
-    if (updateCheckBtn) updateCheckBtn.disabled = disabled;
-    if (updateApplyBtn) updateApplyBtn.disabled = disabled;
-  }
-
-  // beginUpdateRequest marks a request in flight and returns its generation;
-  // endUpdateRequest settles only the request that is still current, so a late
-  // answer from a cancelled one cannot unblock a newer request.
-  function beginUpdateRequest(text) {
-    const gen = ++updateGen;
-    updateBusy = true;
-    setUpdateControls(true);
-    setUpdateStatus(text);
-    return gen;
-  }
-
-  function isCurrent(gen) {
-    return gen === updateGen;
-  }
-
-  function endUpdateRequest(gen) {
-    if (!isCurrent(gen)) return;
-    updateBusy = false;
-    setUpdateControls(false);
-  }
-
-  function cancelUpdateRequest() {
-    const gen = ++updateGen;
+  // Closing the settings window cancels only the check; a running download
+  // continues in the background (explicit cancel lives by the progress bar).
+  function cancelCheckRequest() {
+    checkGen++;
+    checkBusy = false;
     if (canCall('CancelUpdate')) {
       try {
-        // The backend may already be gone while the overlay closes.
         Promise.resolve(app().CancelUpdate()).catch(() => {});
       } catch (e) {
         // Closing the window must still work.
       }
     }
-    endUpdateRequest(gen);
   }
 
-  // CheckUpdate runs only from this button: opening settings never calls it.
-  function checkVersion() {
-    if (updateBusy) return;
-    if (!canCall('CheckUpdate')) {
-      setUpdateStatus('Проверка версии недоступна в этой сборке');
+  function startDownload() {
+    if (!canCall('StartUpdateDownload')) {
+      updateStatusOverride = 'Обновление недоступно в этой сборке';
+      renderUpdateSection();
       return;
     }
-    clearUpdateOffer();
-    const gen = beginUpdateRequest('Проверка…');
-    Promise.resolve()
-      .then(() => app().CheckUpdate())
-      .then((info) => {
-        if (isCurrent(gen)) renderUpdate(info);
-      })
-      .catch((e) => {
-        if (!isCurrent(gen)) return;
-        clearUpdateOffer();
-        setUpdateStatus(String(e));
-      })
-      .then(() => endUpdateRequest(gen));
+    updateStatusOverride = '';
+    callApp('StartUpdateDownload').catch((e) => {
+      updateStatusOverride = String(e);
+      renderUpdateSection();
+    });
   }
 
-  function applyUpdate() {
-    if (!canCall('ApplyUpdate')) {
-      setUpdateStatus('Обновление недоступно в этой сборке');
+  function cancelDownload() {
+    if (!canCall('CancelUpdateDownload')) return;
+    callApp('CancelUpdateDownload').catch(() => {});
+  }
+
+  function installUpdate() {
+    if (!canCall('InstallUpdate')) {
+      updateStatusOverride = 'Обновление недоступно в этой сборке';
+      renderUpdateSection();
       return;
     }
-    const gen = beginUpdateRequest('Скачивание…');
-    // On success the window closes for the swap; a Go error arrives as a
-    // rejected promise and keeps the offer on screen.
-    Promise.resolve()
-      .then(() => app().ApplyUpdate())
-      .catch((e) => {
-        if (isCurrent(gen)) setUpdateStatus(String(e));
-      })
-      .then(() => endUpdateRequest(gen));
+    callApp('InstallUpdate').catch((e) => {
+      updateStatusOverride = String(e);
+      renderUpdateSection();
+    });
   }
 
-  // askUpdate takes the queue snapshot first, so the question can warn that
-  // unfinished rows will not survive the restart.
-  function askUpdate() {
-    if (!updateOffered || updateBusy) return;
+  // askRestart confirms the swap with the queue snapshot taken right now, so
+  // the warning matches what would actually be lost by restarting.
+  function askRestart(fromStrip) {
+    if (updateState.phase !== 'ready') return;
     callApp('GetQueue')
       .catch(() => null)
       .then((snap) => {
-        let text = 'Скачается новая версия. Приложение закроется, файлы сборки заменятся и оно откроется снова.';
+        let text = 'Приложение закроется, файлы сборки заменятся и оно откроется снова на версии ' + (updateState.version || '') + '.';
         if (!snap) {
           text += ' Проверить очередь не удалось: незаконченные задачи могут пропасть.';
         } else {
@@ -1761,22 +1894,34 @@
             text += ' Незаконченные задачи пропадут: очередь живёт только до перезапуска.';
           }
         }
-        openConfirm('Обновить приложение?', text, applyUpdate, 'settings', {
+        openConfirm('Обновить приложение?', text, installUpdate, fromStrip ? null : 'settings', {
           cancel: 'Отмена',
-          ok: applyButtonText(),
+          ok: 'Перезапустить и обновить',
           danger: false,
         });
       });
   }
 
-  // The dialog repeats the button it came from, so the two never disagree.
-  function applyButtonText() {
-    const text = updateApplyBtn && updateApplyBtn.textContent ? updateApplyBtn.textContent.trim() : '';
-    return text || 'Обновить и перезапустить';
-  }
-
   if (updateCheckBtn) updateCheckBtn.onclick = checkVersion;
-  if (updateApplyBtn) updateApplyBtn.onclick = askUpdate;
+  if (updateDownloadBtn) updateDownloadBtn.onclick = startDownload;
+  if (updateCancelBtn) updateCancelBtn.onclick = cancelDownload;
+  if (updateCancelStagedBtn) updateCancelStagedBtn.onclick = cancelDownload;
+  if (updateRestartBtn) updateRestartBtn.onclick = () => askRestart(false);
+  if (stripRestartBtn) stripRestartBtn.onclick = () => askRestart(true);
+  if (stripLaterBtn) stripLaterBtn.onclick = () => {
+    stripDismissed = true;
+    renderUpdateSection();
+  };
+  if (updatePill) {
+    updatePill.onclick = () => {
+      openSettings();
+      if (aboutSection && aboutSection.scrollIntoView) {
+        setTimeout(() => {
+          try { aboutSection.scrollIntoView({ block: 'start' }); } catch (e) {}
+        }, 120);
+      }
+    };
+  }
 
   // --- Confirm dialog ---
   function openConfirm(title, text, action, returnModal, labels) {
@@ -1974,7 +2119,7 @@
   updateInputChrome();
   updateLogBadge();
   setQualityStatus('FLAC: проверок не было');
-  clearUpdateOffer();
+  refreshUpdateState();
   applyState(null);
   if (input) input.focus();
   loadAppVersion();
