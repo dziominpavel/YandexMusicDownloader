@@ -181,7 +181,7 @@ func TestSecondSubmitDoesNotWait(t *testing.T) {
 		case "https://music.yandex.ru/albums/1":
 			return queue.Resolved{Label: "Альбом · One", Kind: "album", Tracks: []*downloader.Track{trk("1", "T1"), trk("2", "T2")}}, nil
 		default:
-			return queue.Resolved{Label: "Трек · Three", Kind: "track", Tracks: []*downloader.Track{trk("3", "T3")}}, nil
+			return queue.Resolved{Label: "Three", Kind: "track", Tracks: []*downloader.Track{trk("3", "T3")}}, nil
 		}
 	}
 	gate := make(chan struct{})
@@ -213,7 +213,7 @@ func TestFallbackReasonReachesJournal(t *testing.T) {
 	logs := &logRecorder{}
 	a := newJobApp(t, nil, logs)
 	a.resolveHook = func(_ context.Context, _ string) (queue.Resolved, error) {
-		return queue.Resolved{Label: "Трек · T", Kind: "track", Tracks: []*downloader.Track{trk("1", "T")}}, nil
+		return queue.Resolved{Label: "T", Kind: "track", Tracks: []*downloader.Track{trk("1", "T")}}, nil
 	}
 	a.downloadHook = func(_ context.Context, _ *downloader.Track, _ any, _ func(int64, int64)) (queue.Result, error) {
 		return queue.Result{
@@ -351,7 +351,7 @@ func TestSettingsAvailableWhileQueueRuns(t *testing.T) {
 	a := newJobApp(t, rec, nil)
 	a.envPath = env
 	a.resolveHook = func(_ context.Context, _ string) (queue.Resolved, error) {
-		return queue.Resolved{Label: "Трек · T", Kind: "track", Tracks: []*downloader.Track{trk("1", "T")}}, nil
+		return queue.Resolved{Label: "T", Kind: "track", Tracks: []*downloader.Track{trk("1", "T")}}, nil
 	}
 	gate := make(chan struct{})
 	a.downloadHook = func(ctx context.Context, _ *downloader.Track, _ any, _ func(int64, int64)) (queue.Result, error) {

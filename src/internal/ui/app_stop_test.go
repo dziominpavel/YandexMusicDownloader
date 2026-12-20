@@ -18,7 +18,7 @@ func TestCancelAllStopsQueue(t *testing.T) {
 		if link == "many" {
 			return queue.Resolved{Label: "Альбом · Many", Kind: "album", Tracks: []*downloader.Track{trk("1", "T1"), trk("2", "T2"), trk("3", "T3")}}, nil
 		}
-		return queue.Resolved{Label: "Трек · New", Kind: "track", Tracks: []*downloader.Track{trk("4", "T4")}}, nil
+		return queue.Resolved{Label: "New", Kind: "track", Tracks: []*downloader.Track{trk("4", "T4")}}, nil
 	}
 	gate := make(chan struct{})
 	a.downloadHook = func(ctx context.Context, _ *downloader.Track, _ any, _ func(int64, int64)) (queue.Result, error) {
@@ -93,7 +93,7 @@ func TestRetryFailedTask(t *testing.T) {
 	a := newJobApp(t, nil, nil)
 	a.cfg.Workers = 1
 	a.resolveHook = func(_ context.Context, _ string) (queue.Resolved, error) {
-		return queue.Resolved{Label: "Трек · Bad", Kind: "track", Tracks: []*downloader.Track{trk("bad", "Bad")}}, nil
+		return queue.Resolved{Label: "Bad", Kind: "track", Tracks: []*downloader.Track{trk("bad", "Bad")}}, nil
 	}
 	var attempts atomic.Int32
 	a.downloadHook = func(_ context.Context, _ *downloader.Track, _ any, _ func(int64, int64)) (queue.Result, error) {

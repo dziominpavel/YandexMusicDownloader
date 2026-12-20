@@ -683,7 +683,7 @@ func (a *App) resolveLink(ctx context.Context, link string) (queue.Resolved, err
 		if err != nil {
 			return queue.Resolved{}, err
 		}
-		return queue.Resolved{Label: "Трек · " + t.Label(), Kind: "track", Tracks: []*downloader.Track{t}}, nil
+		return queue.Resolved{Label: t.Label(), Kind: "track", Tracks: []*downloader.Track{t}}, nil
 	}
 }
 

@@ -313,10 +313,10 @@ const task = (over) => Object.assign({
   console.log('scenario: источники и фильтр');
   registry['tasks'].children = [];
   api.handleTaskAdded(task({ key: 'sx1t', sourceKey: 'sx1', sourceLabel: 'Альбом · Микс', state: 'done' }));
-  api.handleTaskAdded(task({ key: 'sx2t', sourceKey: 'sx2', sourceLabel: 'Трек · Solo', state: 'done' }));
+  api.handleTaskAdded(task({ key: 'sx2t', sourceKey: 'sx2', sourceLabel: 'Solo', state: 'done' }));
   api.handleSources([
     { key: 'sx1', label: 'Альбом · Микс', kind: 'album' },
-    { key: 'sx2', label: 'Трек · Solo', kind: 'track' },
+    { key: 'sx2', label: 'Solo', kind: 'track' },
   ]);
   check('два чипа источников', registry['sources'].children.length === 2);
   let chip1 = registry['sources'].children[0];
